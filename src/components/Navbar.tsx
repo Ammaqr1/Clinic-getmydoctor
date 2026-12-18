@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function Navbar() {
-  const { user, profile, isPlatformAdmin, logout } = useAuth();
+  const { user, profile, portalMode, organizations, isPlatformAdmin, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -13,6 +14,7 @@ export function Navbar() {
     setAuthBusy(true);
     try {
       await logout();
+      navigate('/auth', { replace: true });
     } catch (err) {
       console.error('Sign out error:', err);
     } finally {
@@ -20,26 +22,53 @@ export function Navbar() {
     }
   };
 
-  const navLinks = [
-    { to: '/clinics', label: 'Find Clinics' },
-    { to: '/app/visits', label: 'My Visits' },
-    { to: '/clinic/reception', label: 'Clinic Desk' },
-    { to: '/clinic/whatsapp', label: 'WhatsApp' },
-  ];
+  const activePortal =
+    portalMode ||
+    (location.pathname.startsWith('/clinic')
+      ? 'clinic'
+      : organizations.length > 0 && !location.pathname.startsWith('/app')
+      ? 'clinic'
+      : 'patient');
 
-  if (isPlatformAdmin) {
-    navLinks.push({ to: '/admin', label: 'Admin' });
-  }
+  const clinicHome = organizations.length > 0 ? '/clinic/reception' : '/clinic/settings';
 
-  const isActive = (path: string) =>
-    location.pathname === path || (path !== '/' && location.pathname.startsWith(path));
+  const navLinks = !user
+    ? [
+        { to: '/clinics', label: 'Find Clinics' },
+        { to: '/auth?as=patient', label: 'For Patients' },
+        { to: '/auth?as=clinic', label: 'For Clinics' },
+      ]
+    : activePortal === 'clinic'
+    ? [
+        { to: '/clinic/reception', label: 'Reception' },
+        { to: '/clinic/doctor', label: 'Doctor Desk' },
+        { to: '/clinic/invoices', label: 'Billing' },
+        { to: '/clinic/settings', label: 'Organization' },
+        ...(isPlatformAdmin ? [{ to: '/admin', label: 'Admin' }] : []),
+      ]
+    : [
+        { to: '/clinics', label: 'Find Clinics' },
+        { to: '/app/visits', label: 'My Visits' },
+        { to: '/app/family', label: 'Family Profiles' },
+        { to: '/app/invoices', label: 'My Invoices' },
+      ];
+
+  const brandTarget = !user ? '/' : activePortal === 'clinic' ? clinicHome : '/app/visits';
+
+  const isActive = (path: string) => {
+    const [pathname, search] = path.split('?');
+    if (search) {
+      return location.pathname === pathname && location.search === `?${search}`;
+    }
+    return location.pathname === pathname || (pathname !== '/' && location.pathname.startsWith(pathname));
+  };
 
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur no-print">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Brand wordmark with warm amber token motif */}
+        {/* Zone 1: Brand wordmark */}
         <Link
-          to="/"
+          to={brandTarget}
           className="font-display text-xl font-bold tracking-tight text-foreground whitespace-nowrap shrink-0 inline-flex items-center gap-0.5"
         >
           <span>Clinic</span>
@@ -48,7 +77,7 @@ export function Navbar() {
           </span>
         </Link>
 
-        {/* Zone 2: Single-line navigation links */}
+        {/* Zone 2: Perspective-isolated single-line navigation links */}
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-muted-foreground">
           {navLinks.map((link) => (
             <Link

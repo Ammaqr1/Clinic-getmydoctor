@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './pages/LandingPage';
@@ -24,6 +25,43 @@ import { ClinicSettingsPage } from './pages/clinic/ClinicSettingsPage';
 import { WhatsAppPage } from './pages/clinic/WhatsAppPage';
 import { AdminPage } from './pages/AdminPage';
 
+function PatientOnlyRoute({ children }: { children: React.ReactNode }) {
+  const { user, authReady, portalMode, organizations } = useAuth();
+  if (!authReady) return null;
+  if (user && portalMode === 'clinic') {
+    return (
+      <Navigate
+        to={organizations.length > 0 ? '/clinic/reception' : '/clinic/settings'}
+        replace
+      />
+    );
+  }
+  return <>{children}</>;
+}
+
+function ClinicOnlyRoute({ children }: { children: React.ReactNode }) {
+  const { user, authReady, portalMode } = useAuth();
+  if (!authReady) return null;
+  if (user && portalMode === 'patient') {
+    return <Navigate to="/app/visits" replace />;
+  }
+  return <>{children}</>;
+}
+
+function HomeRoute() {
+  const { user, authReady, portalMode, organizations } = useAuth();
+  if (!authReady) return null;
+  if (user && portalMode === 'clinic') {
+    return (
+      <Navigate
+        to={organizations.length > 0 ? '/clinic/reception' : '/clinic/settings'}
+        replace
+      />
+    );
+  }
+  return <LandingPage />;
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -33,28 +71,106 @@ export default function App() {
             <Navbar />
             <div className="flex-1">
               <Routes>
-                <Route path="/" element={<LandingPage />} />
+                <Route path="/" element={<HomeRoute />} />
                 <Route path="/clinics" element={<ClinicsDirectoryPage />} />
                 <Route path="/c/:slug" element={<ClinicDetailPage />} />
                 <Route path="/auth" element={<SignInPage />} />
                 <Route path="/signin" element={<SignInPage />} />
+                <Route path="/signup" element={<SignInPage />} />
 
                 {/* Patient Portal */}
                 <Route path="/app" element={<Navigate to="/app/visits" replace />} />
-                <Route path="/app/visits" element={<PatientVisitsPage />} />
-                <Route path="/app/family" element={<PatientFamilyPage />} />
-                <Route path="/app/invoices" element={<PatientInvoicesPage />} />
+                <Route
+                  path="/app/visits"
+                  element={
+                    <PatientOnlyRoute>
+                      <PatientVisitsPage />
+                    </PatientOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/app/family"
+                  element={
+                    <PatientOnlyRoute>
+                      <PatientFamilyPage />
+                    </PatientOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/app/invoices"
+                  element={
+                    <PatientOnlyRoute>
+                      <PatientInvoicesPage />
+                    </PatientOnlyRoute>
+                  }
+                />
 
-                {/* Clinic Dashboard */}
+                {/* Clinic & Organization Workspace */}
                 <Route path="/clinic" element={<Navigate to="/clinic/reception" replace />} />
-                <Route path="/clinic/reception" element={<ReceptionQueuePage />} />
-                <Route path="/clinic/doctor" element={<DoctorDeskPage />} />
-                <Route path="/clinic/doctors" element={<DoctorsSchedulesPage />} />
-                <Route path="/clinic/invoices" element={<ClinicInvoicesPage />} />
-                <Route path="/clinic/reports" element={<ClinicReportsPage />} />
-                <Route path="/clinic/staff" element={<ClinicStaffPage />} />
-                <Route path="/clinic/settings" element={<ClinicSettingsPage />} />
-                <Route path="/clinic/whatsapp" element={<WhatsAppPage />} />
+                <Route
+                  path="/clinic/reception"
+                  element={
+                    <ClinicOnlyRoute>
+                      <ReceptionQueuePage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/doctor"
+                  element={
+                    <ClinicOnlyRoute>
+                      <DoctorDeskPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/doctors"
+                  element={
+                    <ClinicOnlyRoute>
+                      <DoctorsSchedulesPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/invoices"
+                  element={
+                    <ClinicOnlyRoute>
+                      <ClinicInvoicesPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/reports"
+                  element={
+                    <ClinicOnlyRoute>
+                      <ClinicReportsPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/staff"
+                  element={
+                    <ClinicOnlyRoute>
+                      <ClinicStaffPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/settings"
+                  element={
+                    <ClinicOnlyRoute>
+                      <ClinicSettingsPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
+                <Route
+                  path="/clinic/whatsapp"
+                  element={
+                    <ClinicOnlyRoute>
+                      <WhatsAppPage />
+                    </ClinicOnlyRoute>
+                  }
+                />
 
                 {/* Platform Admin */}
                 <Route path="/admin" element={<AdminPage />} />

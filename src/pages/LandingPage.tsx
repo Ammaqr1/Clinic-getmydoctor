@@ -3,11 +3,15 @@ import { Link } from 'react-router-dom';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { ArrowRight, CalendarCheck2, Clock, FileCheck2, MapPin } from 'lucide-react';
 import { db } from '../lib/firebase';
+import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
 import { SAMPLE_CLINIC_CARDS } from '../lib/demoSeed';
 import type { Clinic } from '../types/clinicq';
 
 export function LandingPage() {
+  const { user, portalMode } = useAuth();
+  const isPatientSession = Boolean(user && portalMode !== 'clinic');
+
   const [liveClinics, setLiveClinics] = useState<Clinic[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -66,12 +70,21 @@ export function LandingPage() {
                   Book an appointment
                   <ArrowRight className="w-4 h-4" />
                 </Link>
-                <Link
-                  to="/auth?as=clinic"
-                  className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-semibold text-foreground bg-card border border-border rounded-xl hover:bg-muted transition-colors whitespace-nowrap"
-                >
-                  List your clinic
-                </Link>
+                {isPatientSession ? (
+                  <Link
+                    to="/app/visits"
+                    className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-semibold text-foreground bg-card border border-border rounded-xl hover:bg-muted transition-colors whitespace-nowrap"
+                  >
+                    My Visits & Queue
+                  </Link>
+                ) : (
+                  <Link
+                    to="/auth?as=clinic"
+                    className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-semibold text-foreground bg-card border border-border rounded-xl hover:bg-muted transition-colors whitespace-nowrap"
+                  >
+                    List your clinic
+                  </Link>
+                )}
               </div>
             </div>
 
@@ -130,8 +143,8 @@ export function LandingPage() {
                 Slots or tokens
               </h2>
               <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-                Clinics run fixed time slots or live token queues—both backed by one atomic booking
-                engine with walk-in reserve protection.
+                Pick a fixed consultation time slot or claim the next live queue token—always in
+                sync with clinic availability.
               </p>
             </div>
 
@@ -141,8 +154,8 @@ export function LandingPage() {
               </div>
               <h2 className="font-display text-lg font-semibold text-foreground">Live queue</h2>
               <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-                Reception walk-ins and online patient bookings share the same queue state, updating
-                estimated turn times in real time.
+                Watch the active token number move in real time and arrive right before your turn
+                instead of waiting in crowded lobbies.
               </p>
             </div>
 
@@ -239,16 +252,26 @@ export function LandingPage() {
                   No verified clinics published yet
                 </h3>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Sign in and open the Clinic Workspace to register a clinic or load sample Indian
-                  clinics and sessions into the live database.
+                  {isPatientSession
+                    ? 'Verified clinics will appear here as soon as healthcare providers publish their schedules.'
+                    : 'Sign in as a Clinic & Organization to register a clinic or load sample clinics into the directory.'}
                 </p>
               </div>
-              <Link
-                to="/clinic/settings"
-                className="px-4 py-2.5 text-sm font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-              >
-                Open Clinic Setup
-              </Link>
+              {isPatientSession ? (
+                <Link
+                  to="/clinics"
+                  className="px-4 py-2.5 text-sm font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+                >
+                  Check Directory
+                </Link>
+              ) : (
+                <Link
+                  to="/auth?as=clinic"
+                  className="px-4 py-2.5 text-sm font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+                >
+                  Open Clinic Setup
+                </Link>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -289,53 +312,55 @@ export function LandingPage() {
       </section>
 
       {/* Capabilities Band */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 border-t border-border">
-        <div className="max-w-2xl mb-10">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
-            Built for Indian outpatient clinics
-          </h2>
-          <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
-            Whether a patient books from home or walks up to the front desk, both paths write to the
-            same session state—eliminating double bookings and crowded waiting rooms.
-          </p>
-        </div>
+      {!isPatientSession && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 border-t border-border">
+          <div className="max-w-2xl mb-10">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
+              Built for Indian outpatient clinics
+            </h2>
+            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
+              Whether a patient books from home or walks up to the front desk, both paths write to
+              the same session state—eliminating double bookings and crowded waiting rooms.
+            </p>
+          </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-card border border-border rounded-2xl p-6 shadow-soft">
-            <h3 className="font-display text-base font-semibold text-foreground mb-2">
-              01 · Reception & Doctor Queues
-            </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              Manage check-ins, walk-in reserves, call-next token progression, skip-to-end,
-              no-shows, and clinical notes shared directly with patients.
-            </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="bg-card border border-border rounded-2xl p-6 shadow-soft">
+              <h3 className="font-display text-base font-semibold text-foreground mb-2">
+                01 · Reception & Doctor Queues
+              </h3>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                Manage check-ins, walk-in reserves, call-next token progression, skip-to-end,
+                no-shows, and clinical notes shared directly with patients.
+              </p>
+            </div>
+            <div className="bg-card border border-border rounded-2xl p-6 shadow-soft">
+              <h3 className="font-display text-base font-semibold text-foreground mb-2">
+                02 · Family Profiles & GST Billing
+              </h3>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                Book for parents, spouse, or children from one account. Issue sequential GST
+                invoices with UPI, Cash, and Card tracking.
+              </p>
+            </div>
+            <div className="bg-card border border-border rounded-2xl p-6 shadow-soft">
+              <h3 className="font-display text-base font-semibold text-foreground mb-2">
+                03 · WhatsApp Bot (Phase 2)
+              </h3>
+              <p className="text-sm text-muted-foreground leading-relaxed mb-3">
+                Meta Cloud API Embedded Signup and utility template flows are scoped for clinic
+                workspaces ready to link their Business number.
+              </p>
+              <Link
+                to="/auth?as=clinic"
+                className="text-sm font-semibold text-primary hover:underline underline-offset-4"
+              >
+                Sign in as Clinic →
+              </Link>
+            </div>
           </div>
-          <div className="bg-card border border-border rounded-2xl p-6 shadow-soft">
-            <h3 className="font-display text-base font-semibold text-foreground mb-2">
-              02 · Family Profiles & GST Billing
-            </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              Book for parents, spouse, or children from one account. Issue sequential GST invoices
-              with UPI, Cash, and Card tracking.
-            </p>
-          </div>
-          <div className="bg-card border border-border rounded-2xl p-6 shadow-soft">
-            <h3 className="font-display text-base font-semibold text-foreground mb-2">
-              03 · WhatsApp Bot (Phase 2)
-            </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-              Meta Cloud API Embedded Signup and utility template flows are scoped on a dedicated
-              roadmap page—ready to connect when your Business account is linked.
-            </p>
-            <Link
-              to="/clinic/whatsapp"
-              className="text-sm font-semibold text-primary hover:underline underline-offset-4"
-            >
-              View WhatsApp roadmap →
-            </Link>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <footer className="border-t border-border bg-card/70">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
@@ -350,17 +375,30 @@ export function LandingPage() {
           </div>
           <div className="flex items-center gap-6">
             <Link to="/clinics" className="hover:text-foreground transition-colors">
-              Clinics
+              Find Clinics
             </Link>
-            <Link to="/app/visits" className="hover:text-foreground transition-colors">
-              Patient Portal
-            </Link>
-            <Link to="/clinic/reception" className="hover:text-foreground transition-colors">
-              Clinic Dashboard
-            </Link>
-            <Link to="/clinic/whatsapp" className="hover:text-foreground transition-colors">
-              WhatsApp Info
-            </Link>
+            {isPatientSession ? (
+              <>
+                <Link to="/app/visits" className="hover:text-foreground transition-colors">
+                  My Visits
+                </Link>
+                <Link to="/app/family" className="hover:text-foreground transition-colors">
+                  Family Profiles
+                </Link>
+                <Link to="/app/invoices" className="hover:text-foreground transition-colors">
+                  My Invoices
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link to="/auth?as=patient" className="hover:text-foreground transition-colors">
+                  Patient Sign In
+                </Link>
+                <Link to="/auth?as=clinic" className="hover:text-foreground transition-colors">
+                  Clinic & Organization
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </footer>

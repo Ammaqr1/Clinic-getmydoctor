@@ -187,7 +187,7 @@ export function ClinicDetailPage() {
   const handleConfirmBooking = async () => {
     setBookingError('');
     if (!user) {
-      await signInWithGoogle();
+      await signInWithGoogle({ portalMode: 'patient' });
       return;
     }
     if (!activeSession || !selectedDoctor) {

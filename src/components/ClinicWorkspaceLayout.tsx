@@ -193,7 +193,7 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
               </p>
               <button
                 type="button"
-                onClick={signInWithGoogle}
+                onClick={() => signInWithGoogle({ portalMode: 'clinic' })}
                 className="px-5 py-2.5 text-sm font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 transition-opacity cursor-pointer"
               >
                 Sign In with Google

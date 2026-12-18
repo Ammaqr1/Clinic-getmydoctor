@@ -158,7 +158,7 @@ export function PatientVisitsPage() {
           </p>
           <button
             type="button"
-            onClick={signInWithGoogle}
+            onClick={() => signInWithGoogle({ portalMode: 'patient' })}
             className="px-5 py-2.5 text-sm font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 cursor-pointer"
           >
             Sign In with Google

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { doc, getDoc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { db } from '../../lib/firebase';
-import { useAuth } from '../../context/AuthContext';
+import { consumeOrgSignupDraft, useAuth } from '../../context/AuthContext';
 import { makeId, makeSlug } from '../../lib/bookingEngine';
 import { seedDemoClinicCatalog } from '../../lib/demoSeed';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
@@ -17,15 +17,16 @@ function ClinicSettingsContent({
   clinic: Clinic | null;
 }) {
   const { user, isPlatformAdmin, refreshUserData } = useAuth();
+  const [signupDraft] = useState(() => (!org ? consumeOrgSignupDraft() : null));
 
-  const [orgName, setOrgName] = useState(org?.name || '');
+  const [orgName, setOrgName] = useState(org?.name || signupDraft?.orgName || '');
   const [legalName, setLegalName] = useState(org?.legalName || '');
   const [gstin, setGstin] = useState(org?.gstin || '');
   const [licenseNo, setLicenseNo] = useState(org?.licenseNo || '');
 
   const [clinicName, setClinicName] = useState(clinic?.name || '');
   const [address, setAddress] = useState(clinic?.address || '');
-  const [city, setCity] = useState(clinic?.city || 'Bengaluru');
+  const [city, setCity] = useState(clinic?.city || signupDraft?.city || 'Bengaluru');
   const [area, setArea] = useState(clinic?.area || '');
   const [phone, setPhone] = useState(clinic?.phone || '+91 ');
   const [specialtiesText, setSpecialtiesText] = useState(
