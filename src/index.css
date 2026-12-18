@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+  --font-sans: "Figtree", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: oklch(98.5% 0.008 95);
+  --color-foreground: oklch(23% 0.03 195);
+  --color-card: oklch(100% 0 0);
+  --color-card-foreground: oklch(23% 0.03 195);
+
+  --color-primary: oklch(43% 0.085 188);
+  --color-primary-foreground: oklch(98.5% 0.008 95);
+
+  --color-secondary: oklch(95% 0.028 178);
+  --color-secondary-foreground: oklch(30% 0.06 190);
+
+  --color-muted: oklch(96% 0.01 95);
+  --color-muted-foreground: oklch(50% 0.025 195);
+
+  --color-accent: oklch(94% 0.035 178);
+  --color-accent-foreground: oklch(30% 0.06 190);
+
+  --color-border: oklch(91% 0.015 150);
+  --color-input: oklch(89% 0.018 150);
+  --color-ring: oklch(43% 0.085 188);
+
+  --color-ink: oklch(24% 0.045 192);
+  --color-ink-foreground: oklch(96% 0.02 120);
+
+  --color-token: oklch(82% 0.15 78);
+  --color-token-foreground: oklch(27% 0.06 70);
+
+  --color-success: oklch(52% 0.13 155);
+  --color-warning: oklch(64% 0.15 65);
+  --color-destructive: oklch(55% 0.2 27);
+
+  --color-sidebar: oklch(24% 0.045 192);
+  --color-sidebar-foreground: oklch(96% 0.02 120);
+  --color-sidebar-primary: oklch(82% 0.15 78);
+  --color-sidebar-primary-foreground: oklch(27% 0.06 70);
+  --color-sidebar-accent: oklch(31% 0.05 192);
+  --color-sidebar-border: oklch(33% 0.04 192);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-foreground);
+    background-color: var(--color-background);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.bg-hero {
+  background-image:
+    radial-gradient(120% 90% at 85% 0%, oklch(93% 0.06 170) 0%, transparent 55%),
+    radial-gradient(80% 70% at 0% 100%, oklch(95% 0.07 85) 0%, transparent 60%);
+}
+
+.shadow-soft {
+  box-shadow:
+    0 1px 2px oklch(23% 0.03 195 / 0.05),
+    0 8px 24px -12px oklch(23% 0.03 195 / 0.14);
+}
+
+.shadow-lift {
+  box-shadow:
+    0 2px 4px oklch(23% 0.03 195 / 0.06),
+    0 24px 48px -20px oklch(43% 0.085 188 / 0.35);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

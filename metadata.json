@@ -1,0 +1,6 @@
+{
+  "name": "ClinicQ",
+  "description": "India-first outpatient clinic booking, live token & slot queue management, and GST billing platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
