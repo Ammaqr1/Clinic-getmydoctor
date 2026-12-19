@@ -1,6 +1,6 @@
 import { Printer, X } from 'lucide-react';
 import type { Invoice } from '../types/clinicq';
-import { formatINR } from '../lib/bookingEngine';
+import { formatDateTimeIST, formatINR } from '../lib/bookingEngine';
 
 interface Props {
   invoice: Invoice;
@@ -17,6 +17,11 @@ export function InvoiceModal({ invoice, onClose }: Props) {
             <h2 className="text-lg font-semibold text-foreground font-mono tabular-nums mt-0.5">
               {invoice.invoiceNo}
             </h2>
+            {invoice.createdAt ? (
+              <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
+                Issued: {formatDateTimeIST(invoice.createdAt)}
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -114,6 +119,7 @@ export function InvoiceModal({ invoice, onClose }: Props) {
                 invoice.payments.map((p, i) => (
                   <p key={i} className="font-mono tabular-nums">
                     {p.method.toUpperCase()} · {formatINR(p.amount)}
+                    {p.paidAt ? ` · ${formatDateTimeIST(p.paidAt)}` : ''}
                     {p.reference ? ` · Ref: ${p.reference}` : ''}
                   </p>
                 ))

@@ -50,12 +50,12 @@ export function SignInPage() {
   // Patient sign-up fields
   const [patientName, setPatientName] = useState('');
   const [patientPhone, setPatientPhone] = useState('');
-  const [patientCity, setPatientCity] = useState('Bengaluru');
+  const [patientCity, setPatientCity] = useState('Kochi');
 
   // Clinic sign-up fields
   const [orgName, setOrgName] = useState('');
   const [ownerName, setOwnerName] = useState('');
-  const [clinicCity, setClinicCity] = useState('Bengaluru');
+  const [clinicCity, setClinicCity] = useState('Kochi');
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -128,7 +128,7 @@ export function SignInPage() {
     setErrorMsg('');
     try {
       if (selectedRole === 'clinic' && authTab === 'signup' && orgName.trim()) {
-        saveOrgSignupDraft({ orgName: orgName.trim(), city: clinicCity.trim() || 'Bengaluru' });
+        saveOrgSignupDraft({ orgName: orgName.trim(), city: clinicCity.trim() || 'Kochi' });
       } else {
         saveOrgSignupDraft(null);
       }
@@ -188,9 +188,9 @@ export function SignInPage() {
         <div className="max-w-4xl w-full space-y-8">
           <div className="text-center max-w-xl mx-auto space-y-3">
             <div className="inline-flex items-center gap-1.5 font-display text-lg font-bold text-foreground">
-              <span>Clinic</span>
+              <span>GetMy</span>
               <span className="rounded-md bg-token px-1.5 py-0.5 text-token-foreground text-xs leading-none">
-                Q
+                Doctor
               </span>
             </div>
             <h1
@@ -574,7 +574,7 @@ export function SignInPage() {
                         type="text"
                         value={patientCity}
                         onChange={(e) => setPatientCity(e.target.value)}
-                        placeholder="Bengaluru"
+                        placeholder="Kochi"
                         className="w-full px-3.5 py-2.5 text-sm bg-background border border-input rounded-xl focus:outline-none focus:ring-2 focus:ring-ring"
                       />
                     </div>
@@ -619,7 +619,7 @@ export function SignInPage() {
                         type="text"
                         value={clinicCity}
                         onChange={(e) => setClinicCity(e.target.value)}
-                        placeholder="Bengaluru"
+                        placeholder="Kochi"
                         className="w-full px-3.5 py-2.5 text-sm bg-background border border-input rounded-xl focus:outline-none focus:ring-2 focus:ring-ring"
                       />
                     </div>

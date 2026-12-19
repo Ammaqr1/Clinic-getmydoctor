@@ -63,7 +63,7 @@ router = APIRouter()
 
 @router.get("/health")
 async def health_check() -> dict[str, str]:
-    return {"status": "ok", "service": "clinicq-fastapi"}
+    return {"status": "ok", "service": "getmydoctor-fastapi"}
 
 
 @router.get("/auth/me", response_model=UserOut)

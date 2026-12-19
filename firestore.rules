@@ -158,7 +158,7 @@ service cloud.firestore {
 
     function isValidClinic(data) {
       return data.keys().hasAll(['orgId', 'ownerId', 'name', 'slug', 'address', 'city', 'phone', 'timezone', 'specialties', 'languages', 'bookingWindowDays', 'cutoffMinutes', 'walkinReservePct', 'isPublished', 'verificationStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orgId', 'ownerId', 'name', 'slug', 'address', 'city', 'area', 'phone', 'timezone', 'specialties', 'languages', 'openingHours', 'bookingWindowDays', 'cutoffMinutes', 'walkinReservePct', 'imageKey', 'isPublished', 'verificationStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'ownerId', 'name', 'slug', 'address', 'city', 'area', 'phone', 'timezone', 'specialties', 'languages', 'openingHours', 'mapUrl', 'latitude', 'longitude', 'placeId', 'bookingWindowDays', 'cutoffMinutes', 'walkinReservePct', 'imageKey', 'isPublished', 'verificationStatus', 'createdAt', 'updatedAt']) &&
         isValidId(data.orgId) &&
         isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
@@ -173,6 +173,10 @@ service cloud.firestore {
         data.languages is list && data.languages.size() <= 15 &&
         (data.languages.size() == 0 || data.languages[0] is string) &&
         (!('openingHours' in data) || (data.openingHours is string && data.openingHours.size() <= 120)) &&
+        (!('mapUrl' in data) || (data.mapUrl is string && data.mapUrl.size() <= 2000)) &&
+        (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+        (!('placeId' in data) || (data.placeId is string && data.placeId.size() <= 160)) &&
         data.bookingWindowDays is int && data.bookingWindowDays >= 1 && data.bookingWindowDays <= 90 &&
         data.cutoffMinutes is int && data.cutoffMinutes >= 0 && data.cutoffMinutes <= 1440 &&
         data.walkinReservePct is int && data.walkinReservePct >= 0 && data.walkinReservePct <= 80 &&
@@ -185,7 +189,7 @@ service cloud.firestore {
 
     function isValidDoctorClinic(data) {
       return data.keys().hasAll(['orgId', 'clinicId', 'doctorName', 'specialty', 'fee', 'bookingMode', 'slotMinutes', 'maxTokens', 'avgConsultMinutes', 'walkinReservePct', 'weeklySchedules', 'isActive', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orgId', 'clinicId', 'clinicName', 'clinicCity', 'doctorName', 'qualifications', 'specialty', 'registrationNo', 'experienceYears', 'languages', 'bio', 'photoKey', 'fee', 'followupFee', 'followupDays', 'bookingMode', 'slotMinutes', 'maxTokens', 'avgConsultMinutes', 'walkinReservePct', 'weeklySchedules', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'clinicId', 'clinicName', 'clinicCity', 'doctorName', 'qualifications', 'specialty', 'registrationNo', 'experienceYears', 'languages', 'bio', 'photoKey', 'photoUrl', 'fee', 'followupFee', 'followupDays', 'bookingMode', 'slotMinutes', 'maxTokens', 'avgConsultMinutes', 'walkinReservePct', 'weeklySchedules', 'isActive', 'createdAt', 'updatedAt']) &&
         isValidId(data.orgId) &&
         isValidId(data.clinicId) &&
         (!('clinicName' in data) || (data.clinicName is string && data.clinicName.size() <= 120)) &&
@@ -198,6 +202,7 @@ service cloud.firestore {
         (!('languages' in data) || (data.languages is list && data.languages.size() <= 15 && (data.languages.size() == 0 || data.languages[0] is string))) &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
         (!('photoKey' in data) || (data.photoKey is string && data.photoKey.size() <= 80)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 150000)) &&
         data.fee is number && data.fee >= 0 && data.fee <= 50000 &&
         (!('followupFee' in data) || (data.followupFee is number && data.followupFee >= 0 && data.followupFee <= 50000)) &&
         (!('followupDays' in data) || (data.followupDays is int && data.followupDays >= 0 && data.followupDays <= 90)) &&
@@ -525,7 +530,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           (isOrgOwnerOrAdmin(existing().orgId) && incoming().verificationStatus == existing().verificationStatus &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'address', 'city', 'area', 'phone', 'timezone', 'specialties', 'languages', 'openingHours', 'bookingWindowDays', 'cutoffMinutes', 'walkinReservePct', 'imageKey', 'isPublished', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'address', 'city', 'area', 'phone', 'timezone', 'specialties', 'languages', 'openingHours', 'mapUrl', 'latitude', 'longitude', 'placeId', 'bookingWindowDays', 'cutoffMinutes', 'walkinReservePct', 'imageKey', 'isPublished', 'updatedAt'])) ||
           isAdmin()
         );
       allow delete: if isOrgOwnerOrAdmin(existing().orgId) || isAdmin();
@@ -552,7 +557,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (isOrgOwnerOrAdmin(existing().orgId) || isAdmin()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['clinicName', 'clinicCity', 'doctorName', 'qualifications', 'specialty', 'registrationNo', 'experienceYears', 'languages', 'bio', 'photoKey', 'fee', 'followupFee', 'followupDays', 'bookingMode', 'slotMinutes', 'maxTokens', 'avgConsultMinutes', 'walkinReservePct', 'weeklySchedules', 'isActive', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['clinicName', 'clinicCity', 'doctorName', 'qualifications', 'specialty', 'registrationNo', 'experienceYears', 'languages', 'bio', 'photoKey', 'photoUrl', 'fee', 'followupFee', 'followupDays', 'bookingMode', 'slotMinutes', 'maxTokens', 'avgConsultMinutes', 'walkinReservePct', 'weeklySchedules', 'isActive', 'updatedAt']);
       allow delete: if isOrgOwnerOrAdmin(existing().orgId) || isAdmin();
     }
 

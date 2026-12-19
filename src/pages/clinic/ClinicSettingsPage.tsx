@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { doc, getDoc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteField, doc, getDoc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { CheckCircle2, Circle } from 'lucide-react';
+import { toast } from 'sonner';
 import { db } from '../../lib/firebase';
 import { consumeOrgSignupDraft, useAuth } from '../../context/AuthContext';
-import { makeId, makeSlug } from '../../lib/bookingEngine';
+import { currentISTYear, makeId, makeSlug } from '../../lib/bookingEngine';
 import { seedDemoClinicCatalog } from '../../lib/demoSeed';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
+import {
+  ClinicLocationPicker,
+  type ClinicLocationValue,
+} from '../../components/ClinicLocationPicker';
 import type { Clinic, Organization } from '../../types/clinicq';
 
 function ClinicSettingsContent({
@@ -26,7 +31,7 @@ function ClinicSettingsContent({
 
   const [clinicName, setClinicName] = useState(clinic?.name || '');
   const [address, setAddress] = useState(clinic?.address || '');
-  const [city, setCity] = useState(clinic?.city || signupDraft?.city || 'Bengaluru');
+  const [city, setCity] = useState(clinic?.city || signupDraft?.city || 'Kochi');
   const [area, setArea] = useState(clinic?.area || '');
   const [phone, setPhone] = useState(clinic?.phone || '+91 ');
   const [specialtiesText, setSpecialtiesText] = useState(
@@ -39,6 +44,12 @@ function ClinicSettingsContent({
     clinic?.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM'
   );
   const [walkinPct, setWalkinPct] = useState(clinic?.walkinReservePct ?? 20);
+  const [locationVal, setLocationVal] = useState<ClinicLocationValue>({
+    mapUrl: clinic?.mapUrl || '',
+    latitude: clinic?.latitude,
+    longitude: clinic?.longitude,
+    placeId: clinic?.placeId,
+  });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -55,7 +66,7 @@ function ClinicSettingsContent({
     if (clinic) {
       setClinicName(clinic.name || '');
       setAddress(clinic.address || '');
-      setCity(clinic.city || 'Bengaluru');
+      setCity(clinic.city || 'Kochi');
       setArea(clinic.area || '');
       setPhone(clinic.phone || '+91 ');
       setSpecialtiesText(clinic.specialties.join(', ') || 'General Medicine, Pediatrics');
@@ -64,6 +75,12 @@ function ClinicSettingsContent({
         clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM'
       );
       setWalkinPct(clinic.walkinReservePct ?? 20);
+      setLocationVal({
+        mapUrl: clinic.mapUrl || '',
+        latitude: clinic.latitude,
+        longitude: clinic.longitude,
+        placeId: clinic.placeId,
+      });
     }
   }, [clinic?.id]);
 
@@ -87,7 +104,7 @@ function ClinicSettingsContent({
         slug: makeSlug(orgName),
         status: 'pending',
         plan: 'starter',
-        invoiceCounterYear: new Date().getFullYear(),
+        invoiceCounterYear: currentISTYear(),
         invoiceCounterLastNo: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -133,10 +150,14 @@ function ClinicSettingsContent({
       }
 
       await batch.commit();
-      setMsg('Organization created. Now add your first clinic location below.');
+      const okMsg = 'Organization created. Now add your first clinic location below.';
+      setMsg(okMsg);
+      toast.success(okMsg);
       await refreshUserData();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Unable to create organization.');
+      const errText = err instanceof Error ? err.message : 'Unable to create organization.';
+      setMsg(errText);
+      toast.error(errText);
     } finally {
       setBusy(false);
     }
@@ -157,6 +178,11 @@ function ClinicSettingsContent({
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const trimmedMapUrl = locationVal.mapUrl.trim();
+      const hasLat = typeof locationVal.latitude === 'number' && Number.isFinite(locationVal.latitude);
+      const hasLng = typeof locationVal.longitude === 'number' && Number.isFinite(locationVal.longitude);
+      const trimmedPlaceId = (locationVal.placeId || '').trim();
+
       if (clinic) {
         await updateDoc(doc(db, 'clinics', clinic.id), {
           name: clinicName.trim(),
@@ -168,13 +194,19 @@ function ClinicSettingsContent({
           languages: langs,
           openingHours: openingHours.trim(),
           walkinReservePct: Number(walkinPct),
+          mapUrl: trimmedMapUrl ? trimmedMapUrl : deleteField(),
+          latitude: hasLat && hasLng ? locationVal.latitude : deleteField(),
+          longitude: hasLat && hasLng ? locationVal.longitude : deleteField(),
+          placeId: trimmedPlaceId ? trimmedPlaceId : deleteField(),
           updatedAt: serverTimestamp(),
         });
-        setMsg('Clinic settings updated.');
+        const okMsg = 'Clinic settings and Google Maps location updated.';
+        setMsg(okMsg);
+        toast.success(okMsg);
       } else {
         const cid = makeId('cln');
         const batch = writeBatch(db);
-        batch.set(doc(db, 'clinics', cid), {
+        const createPayload: Record<string, unknown> = {
           orgId: org.id,
           ownerId: user.uid,
           name: clinicName.trim(),
@@ -195,17 +227,27 @@ function ClinicSettingsContent({
           verificationStatus: isPlatformAdmin ? 'verified' : 'pending',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (trimmedMapUrl) createPayload.mapUrl = trimmedMapUrl;
+        if (hasLat && hasLng) {
+          createPayload.latitude = locationVal.latitude;
+          createPayload.longitude = locationVal.longitude;
+        }
+        if (trimmedPlaceId) createPayload.placeId = trimmedPlaceId;
+
+        batch.set(doc(db, 'clinics', cid), createPayload);
         await batch.commit();
-        setMsg(
-          isPlatformAdmin
-            ? 'Clinic created and published!'
-            : 'Clinic created! A platform admin will verify it for public search.'
-        );
+        const okMsg = isPlatformAdmin
+          ? 'Clinic created and published!'
+          : 'Clinic created! A platform admin will verify it for public search.';
+        setMsg(okMsg);
+        toast.success(okMsg);
       }
       await refreshUserData();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Unable to save clinic.');
+      const errText = err instanceof Error ? err.message : 'Unable to save clinic.';
+      setMsg(errText);
+      toast.error(errText);
     } finally {
       setBusy(false);
     }
@@ -218,6 +260,7 @@ function ClinicSettingsContent({
     try {
       const res = await seedDemoClinicCatalog(user, isPlatformAdmin);
       setMsg(res.message);
+      toast.success(res.message);
       await refreshUserData();
     } finally {
       setBusy(false);
@@ -377,7 +420,7 @@ function ClinicSettingsContent({
                 required
                 value={clinicName}
                 onChange={(e) => setClinicName(e.target.value)}
-                placeholder="Swasthya Polyclinic Indiranagar"
+                placeholder="Swasthya Polyclinic Edappally"
                 className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
               />
             </div>
@@ -398,7 +441,7 @@ function ClinicSettingsContent({
                 required
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="418, 100 Feet Road, Indiranagar"
+                placeholder="42/18, NH Bypass Road, Edappally, Kochi"
                 className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
               />
             </div>
@@ -470,6 +513,17 @@ function ClinicSettingsContent({
               />
             </div>
           </div>
+
+          <ClinicLocationPicker
+            value={locationVal}
+            onChange={setLocationVal}
+            onAddressAutofill={(details) => {
+              if (details.name && !clinicName.trim()) setClinicName(details.name);
+              if (details.address) setAddress(details.address);
+              if (details.city) setCity(details.city);
+              if (details.area) setArea(details.area);
+            }}
+          />
 
           <button
             type="submit"

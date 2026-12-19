@@ -159,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             email: currentUser.email || '',
             fullName: displayName.slice(0, 120),
             phone: cleanPhone || '',
-            city: cleanCity || 'Bengaluru',
+            city: cleanCity || 'Kochi',
             gender: '',
             dob: '',
             isPlatformAdmin: false,
@@ -185,7 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(userRef, {
             fullName: cleanName || existing.fullName || 'Patient User',
             phone: cleanPhone || existing.phone || '',
-            city: cleanCity || existing.city || 'Bengaluru',
+            city: cleanCity || existing.city || 'Kochi',
             updatedAt: serverTimestamp(),
           });
           userSnap = await getDoc(userRef);

@@ -1,11 +1,122 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { MapPin, Search } from 'lucide-react';
+import {
+  Crosshair,
+  ExternalLink,
+  List,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  Navigation,
+  Search,
+  X,
+} from 'lucide-react';
+import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { db } from '../lib/firebase';
+import { useAuth } from '../context/AuthContext';
+import { PatientWorkspaceLayout } from '../components/PatientWorkspaceLayout';
 import { getClinicImage } from '../lib/assets';
 import { formatINR, todayISTDate } from '../lib/bookingEngine';
+import {
+  buildGoogleMapsDirectionsUrl,
+  distanceKm,
+  formatDistance,
+  hasGoogleMapsKey,
+  isQuotaError,
+} from '../lib/mapsUtils';
+import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
+import { ClinicsMapView, type ClinicMapItem } from '../components/ClinicsMapView';
 import type { Clinic, DoctorClinic, Session } from '../types/clinicq';
+
+function AreaSearchBox({
+  onSelectOrigin,
+  onClear,
+  activeLabel,
+}: {
+  onSelectOrigin: (origin: { lat: number; lng: number; label: string }) => void;
+  onClear: () => void;
+  activeLabel?: string;
+}) {
+  const placesLib = useMapsLibrary('places');
+  const [input, setInput] = useState('');
+  const { suggestions, isLoading, resetSession } = useAutocompleteSuggestions(input, {
+    includedRegionCodes: ['in'],
+  });
+
+  const handlePick = useCallback(
+    async (suggestion: google.maps.places.AutocompleteSuggestion) => {
+      if (!placesLib || !suggestion.placePrediction) return;
+      const place = suggestion.placePrediction.toPlace();
+      try {
+        await place.fetchFields({
+          fields: ['displayName', 'formattedAddress', 'location'],
+        });
+        if (!place.location) return;
+        onSelectOrigin({
+          lat: place.location.lat(),
+          lng: place.location.lng(),
+          label: place.displayName || place.formattedAddress || suggestion.placePrediction.text.text,
+        });
+        setInput('');
+        resetSession();
+      } catch (err) {
+        isQuotaError(err);
+      }
+    },
+    [placesLib, onSelectOrigin, resetSession]
+  );
+
+  return (
+    <div className="relative flex-1 min-w-[220px]">
+      <Navigation className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+      <input
+        type="text"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder={
+          activeLabel
+            ? `Near: ${activeLabel} (type to change)`
+            : 'Or search area / neighborhood (e.g., Edappally, Kochi, Bandra)...'
+        }
+        className="w-full pl-8 pr-8 py-2 text-xs bg-background border border-input rounded-xl focus:outline-none focus:ring-2 focus:ring-ring"
+      />
+      {isLoading ? (
+        <Loader2 className="w-3.5 h-3.5 text-primary animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+      ) : activeLabel ? (
+        <button
+          type="button"
+          onClick={onClear}
+          title="Clear location filter"
+          className="text-muted-foreground hover:text-foreground absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      ) : null}
+
+      {suggestions.length > 0 && (
+        <ul className="absolute left-0 right-0 top-full mt-1 z-30 bg-card border border-border rounded-xl divide-y divide-border shadow-lift max-h-52 overflow-y-auto">
+          {suggestions.map((s) => {
+            const pred = s.placePrediction;
+            if (!pred) return null;
+            return (
+              <li key={pred.placeId || pred.text.text}>
+                <button
+                  type="button"
+                  onClick={() => void handlePick(s)}
+                  className="w-full text-left px-3 py-2 text-xs hover:bg-muted flex items-start gap-2 cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
+                  <span className="text-foreground">{pred.text.text}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function ClinicsDirectoryPage() {
   const [clinics, setClinics] = useState<Clinic[]>([]);
@@ -19,6 +130,18 @@ export function ClinicsDirectoryPage() {
   const [selectedLanguage, setSelectedLanguage] = useState('All');
   const [maxFee, setMaxFee] = useState<number>(5000);
   const [availableTodayOnly, setAvailableTodayOnly] = useState(false);
+
+  const [userOrigin, setUserOrigin] = useState<{
+    lat: number;
+    lng: number;
+    label: string;
+  } | null>(null);
+  const [radiusKm, setRadiusKm] = useState<number>(0); // 0 = Any distance (sorted nearest-first)
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoError, setGeoError] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+
+  const mapsReady = hasGoogleMapsKey();
 
   useEffect(() => {
     let active = true;
@@ -61,6 +184,35 @@ export function ClinicsDirectoryPage() {
     };
   }, []);
 
+  const handleFindNearby = () => {
+    setGeoError('');
+    if (!navigator.geolocation) {
+      setGeoError('Browser geolocation is unavailable on this device.');
+      return;
+    }
+    setGeoBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserOrigin({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          label: 'Your current location',
+        });
+        if (radiusKm === 0) {
+          setRadiusKm(25);
+        }
+        setSelectedCity('All');
+        setViewMode('map');
+        setGeoBusy(false);
+      },
+      () => {
+        setGeoError('Unable to access your GPS location. You can search an area name beside it.');
+        setGeoBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
   const cities = useMemo(
     () => ['All', ...Array.from(new Set(clinics.map((c) => c.city).filter(Boolean)))],
     [clinics]
@@ -68,9 +220,9 @@ export function ClinicsDirectoryPage() {
 
   const specialties = useMemo(() => {
     const all = new Set<string>();
-    clinics.forEach((c) => c.specialties.forEach((s) => all.add(s)));
-    doctors.forEach((d) => all.add(d.specialty));
-    return ['All', ...Array.from(all)];
+    clinics.forEach((c) => c.specialties.forEach((s) => s?.trim() && all.add(s.trim())));
+    doctors.forEach((d) => d.specialty?.trim() && all.add(d.specialty.trim()));
+    return ['All', ...Array.from(all).sort((a, b) => a.localeCompare(b))];
   }, [clinics, doctors]);
 
   const languages = useMemo(() => {
@@ -84,35 +236,67 @@ export function ClinicsDirectoryPage() {
     [todaySessions]
   );
 
-  const filteredClinics = useMemo(() => {
+  const clinicItems: ClinicMapItem[] = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return clinics.filter((c) => {
+    const list: ClinicMapItem[] = [];
+
+    for (const c of clinics) {
       const clinicDocs = doctors.filter((d) => d.clinicId === c.id);
-      if (selectedCity !== 'All' && c.city !== selectedCity) return false;
+      if (selectedCity !== 'All' && c.city !== selectedCity) continue;
       if (
         selectedSpecialty !== 'All' &&
         !c.specialties.includes(selectedSpecialty) &&
         !clinicDocs.some((d) => d.specialty === selectedSpecialty)
       ) {
-        return false;
+        continue;
       }
-      if (selectedLanguage !== 'All' && !c.languages.includes(selectedLanguage)) return false;
-      if (availableTodayOnly && !todayClinicIds.has(c.id)) return false;
-      if (clinicDocs.length > 0 && !clinicDocs.some((d) => d.fee <= maxFee)) return false;
+      if (selectedLanguage !== 'All' && !c.languages.includes(selectedLanguage)) continue;
+      if (availableTodayOnly && !todayClinicIds.has(c.id)) continue;
+      if (clinicDocs.length > 0 && !clinicDocs.some((d) => d.fee <= maxFee)) continue;
       if (q) {
         const hay = [
           c.name,
           c.city,
           c.area || '',
+          c.address,
           c.specialties.join(' '),
-          ...clinicDocs.map((d) => `${d.doctorName} ${d.specialty}`),
+          ...clinicDocs.map((d) => `${d.doctorName} ${d.specialty} ${d.qualifications || ''}`),
         ]
           .join(' ')
           .toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(q)) continue;
       }
-      return true;
-    });
+
+      const dist =
+        userOrigin && typeof c.latitude === 'number' && typeof c.longitude === 'number'
+          ? distanceKm(userOrigin.lat, userOrigin.lng, c.latitude, c.longitude)
+          : null;
+
+      if (userOrigin && radiusKm > 0) {
+        if (dist === null || dist > radiusKm) continue;
+      }
+
+      const minFee =
+        clinicDocs.length > 0 ? Math.min(...clinicDocs.map((d) => d.fee)) : null;
+
+      list.push({
+        clinic: c,
+        distanceKm: dist,
+        minFee,
+        doctorCount: clinicDocs.length,
+        hasToday: todayClinicIds.has(c.id),
+      });
+    }
+
+    if (userOrigin) {
+      list.sort((a, b) => {
+        const da = typeof a.distanceKm === 'number' ? a.distanceKm : Number.POSITIVE_INFINITY;
+        const db = typeof b.distanceKm === 'number' ? b.distanceKm : Number.POSITIVE_INFINITY;
+        return da - db;
+      });
+    }
+
+    return list;
   }, [
     clinics,
     doctors,
@@ -123,24 +307,73 @@ export function ClinicsDirectoryPage() {
     maxFee,
     availableTodayOnly,
     todayClinicIds,
+    userOrigin,
+    radiusKm,
   ]);
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
-      <div className="mb-8">
-        <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-1">
-          Clinic Directory
-        </p>
-        <h1 className="font-display text-3xl sm:text-4xl font-bold text-foreground tracking-tight">
-          Find a Clinic
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1.5">
-          Filter verified outpatient clinics by city, specialty, doctor, language, or fee.
-        </p>
+  const resetAllFilters = () => {
+    setSearchText('');
+    setSelectedCity('All');
+    setSelectedSpecialty('All');
+    setSelectedLanguage('All');
+    setMaxFee(5000);
+    setAvailableTodayOnly(false);
+    setUserOrigin(null);
+    setRadiusKm(0);
+    setGeoError('');
+  };
+
+  const { user, portalMode } = useAuth();
+  const showPatientSidebar = Boolean(user && portalMode !== 'clinic');
+
+  const directoryBody = (
+    <div className={showPatientSidebar ? 'space-y-8' : 'max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-8'}>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        {!showPatientSidebar && (
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-1">
+              Clinic Directory
+            </p>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold text-foreground tracking-tight">
+              Find a Clinic
+            </h1>
+            <p className="text-sm text-muted-foreground mt-1.5">
+              Find nearby clinics on Google Maps or filter verified clinics by city, specialty, doctor, or fee.
+            </p>
+          </div>
+        )}
+
+        {/* List / Map toggle */}
+        <div className="inline-flex items-center p-1 bg-card border border-border rounded-xl shadow-soft">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              viewMode === 'list'
+                ? 'bg-primary text-primary-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            Cards
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('map')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              viewMode === 'map'
+                ? 'bg-primary text-primary-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            Map & List
+          </button>
+        </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="bg-card border border-border rounded-2xl p-5 mb-8 shadow-soft space-y-4">
+      {/* Filter + Nearby Bar */}
+      <div className="bg-card border border-border rounded-2xl p-5 shadow-soft space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
           <div className="md:col-span-5 relative">
             <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -199,6 +432,71 @@ export function ClinicsDirectoryPage() {
           </div>
         </div>
 
+        {/* Nearby Location Row */}
+        <div className="pt-3 border-t border-border flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleFindNearby}
+            disabled={geoBusy}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-secondary-foreground bg-secondary border border-border rounded-xl hover:opacity-90 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <Crosshair className="w-3.5 h-3.5 text-primary" />
+            {geoBusy ? 'Locating you...' : 'Nearby Clinics (Use My Location)'}
+          </button>
+
+          {mapsReady && (
+            <AreaSearchBox
+              activeLabel={userOrigin?.label}
+              onSelectOrigin={(origin) => {
+                setUserOrigin(origin);
+                if (radiusKm === 0) setRadiusKm(25);
+                setSelectedCity('All');
+                setViewMode('map');
+                setGeoError('');
+              }}
+              onClear={() => {
+                setUserOrigin(null);
+                setRadiusKm(0);
+              }}
+            />
+          )}
+
+          {userOrigin && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-muted-foreground">Radius:</span>
+              <select
+                value={radiusKm}
+                onChange={(e) => setRadiusKm(Number(e.target.value))}
+                aria-label="Filter by distance radius"
+                className="px-2.5 py-1.5 text-xs bg-background border border-input rounded-xl font-mono tabular-nums"
+              >
+                <option value={5}>Within 5 km</option>
+                <option value={10}>Within 10 km</option>
+                <option value={25}>Within 25 km</option>
+                <option value={0}>Any distance (nearest first)</option>
+              </select>
+              {!mapsReady && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserOrigin(null);
+                    setRadiusKm(0);
+                  }}
+                  className="text-xs text-muted-foreground hover:text-foreground underline cursor-pointer"
+                >
+                  Clear location
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {geoError && (
+          <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-xl px-3 py-2">
+            {geoError}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-border">
           <div className="flex flex-wrap items-center gap-6">
             <label className="inline-flex items-center gap-2 text-sm text-foreground cursor-pointer">
@@ -227,10 +525,20 @@ export function ClinicsDirectoryPage() {
           </div>
 
           <p className="text-xs text-muted-foreground font-mono tabular-nums">
-            {filteredClinics.length} {filteredClinics.length === 1 ? 'clinic' : 'clinics'} shown
+            {clinicItems.length} {clinicItems.length === 1 ? 'clinic' : 'clinics'} shown
+            {userOrigin
+              ? radiusKm > 0
+                ? ` within ${radiusKm} km`
+                : ' · sorted nearest first'
+              : ''}
           </p>
         </div>
       </div>
+
+      {/* Interactive Map View */}
+      {!loading && viewMode === 'map' && (
+        <ClinicsMapView items={clinicItems} userOrigin={userOrigin} />
+      )}
 
       {/* Results */}
       {loading ? (
@@ -246,26 +554,29 @@ export function ClinicsDirectoryPage() {
             </div>
           ))}
         </div>
-      ) : filteredClinics.length === 0 ? (
+      ) : clinicItems.length === 0 ? (
         <div className="bg-card border border-border rounded-2xl p-10 text-center shadow-soft">
           <h2 className="font-display text-lg font-semibold text-foreground mb-2">
             No matching verified clinics
           </h2>
           <p className="text-sm text-muted-foreground max-w-md mx-auto mb-6">
-            Try clearing your search filters, or sign in to Clinic Setup to register a clinic or load
-            the sample Indian clinic network.
+            {userOrigin && radiusKm > 0
+              ? `No verified clinics found within ${radiusKm} km of ${userOrigin.label}. Try expanding the distance radius or switching to Any distance.`
+              : 'Try clearing your search filters, or sign in to Clinic Setup to register a clinic or load the sample Indian clinic network.'}
           </p>
-          <div className="flex items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {userOrigin && radiusKm > 0 && (
+              <button
+                type="button"
+                onClick={() => setRadiusKm(0)}
+                className="px-4 py-2 text-sm font-semibold text-secondary-foreground bg-secondary border border-border rounded-xl hover:opacity-90 cursor-pointer"
+              >
+                Show Any Distance
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                setSearchText('');
-                setSelectedCity('All');
-                setSelectedSpecialty('All');
-                setSelectedLanguage('All');
-                setMaxFee(5000);
-                setAvailableTodayOnly(false);
-              }}
+              onClick={resetAllFilters}
               className="px-4 py-2 text-sm font-medium text-foreground bg-background border border-border rounded-xl hover:bg-muted cursor-pointer"
             >
               Reset Filters
@@ -280,58 +591,94 @@ export function ClinicsDirectoryPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredClinics.map((clinic) => {
-            const clinicDocs = doctors.filter((d) => d.clinicId === clinic.id);
-            const minFee =
-              clinicDocs.length > 0 ? Math.min(...clinicDocs.map((d) => d.fee)) : null;
-            const hasToday = todayClinicIds.has(clinic.id);
-            return (
-              <Link
-                key={clinic.id}
-                to={`/c/${clinic.slug}`}
-                className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
-              >
-                <div className="aspect-[4/3] bg-muted overflow-hidden">
-                  <img
-                    src={getClinicImage(clinic.imageKey)}
-                    alt={clinic.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                  />
-                </div>
-                <div className="p-5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <p className="text-xs text-muted-foreground mb-1">
+          {clinicItems.map(({ clinic, distanceKm: dist, minFee, doctorCount, hasToday }) => (
+            <div
+              key={clinic.id}
+              className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
+            >
+              <Link to={`/c/${clinic.slug}`} className="aspect-[4/3] bg-muted overflow-hidden block">
+                <img
+                  src={getClinicImage(clinic.imageKey)}
+                  alt={clinic.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                />
+              </Link>
+              <div className="p-5 flex-1 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-xs text-muted-foreground">
                       {clinic.city}
                       {clinic.area ? ` · ${clinic.area}` : ''}
                       {hasToday ? ' · Open today' : ''}
                     </p>
+                    {typeof dist === 'number' && (
+                      <span className="text-xs font-mono tabular-nums font-semibold text-primary shrink-0">
+                        {formatDistance(dist)}
+                      </span>
+                    )}
+                  </div>
+                  <Link to={`/c/${clinic.slug}`}>
                     <h2 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
                       {clinic.name}
                     </h2>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      {clinic.specialties.join(' · ')}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-2">
-                      {clinicDocs.length} {clinicDocs.length === 1 ? 'doctor' : 'doctors'} ·{' '}
-                      {clinic.languages.join(', ')}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-border flex items-center justify-between gap-2 text-xs">
+                  </Link>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    {clinic.specialties.join(' · ')}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {doctorCount} {doctorCount === 1 ? 'doctor' : 'doctors'} ·{' '}
+                    {clinic.languages.join(', ')}
+                  </p>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-border space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-muted-foreground inline-flex items-center gap-1 truncate">
                       <MapPin className="w-3.5 h-3.5 shrink-0" />
                       {clinic.address}
                     </span>
                     <span className="font-mono tabular-nums font-semibold text-primary shrink-0">
-                      {minFee !== null ? `From ${formatINR(minFee)}` : 'View'}
+                      {minFee !== null && minFee !== undefined ? `From ${formatINR(minFee)}` : 'View'}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <a
+                      href={buildGoogleMapsDirectionsUrl(clinic)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary font-medium"
+                    >
+                      Directions
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <Link
+                      to={`/c/${clinic.slug}`}
+                      className="font-semibold text-primary hover:underline underline-offset-4"
+                    >
+                      Book visit →
+                    </Link>
+                  </div>
                 </div>
-              </Link>
-            );
-          })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
   );
+
+  if (showPatientSidebar) {
+    return (
+      <PatientWorkspaceLayout
+        title="Find a Clinic"
+        subtitle="Find nearby clinics on Google Maps or filter verified clinics by city, specialty, doctor, or fee."
+        requireAuth={false}
+      >
+        {directoryBody}
+      </PatientWorkspaceLayout>
+    );
+  }
+
+  return directoryBody;
 }

@@ -100,7 +100,7 @@ export function LandingPage() {
                   </p>
                 </div>
                 <span className="text-xs font-mono text-ink-foreground/75 shrink-0">
-                  Indiranagar
+                  Edappally, Kochi
                 </span>
               </div>
 
@@ -365,9 +365,9 @@ export function LandingPage() {
       <footer className="border-t border-border bg-card/70">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
           <div className="flex items-center gap-2 font-display font-semibold text-foreground">
-            <span>Clinic</span>
+            <span>GetMy</span>
             <span className="rounded bg-token px-1 py-0.5 text-token-foreground text-[11px] leading-none">
-              Q
+              Doctor
             </span>
             <span className="font-sans font-normal text-muted-foreground ml-1">
               · Outpatient Booking & Queue Platform

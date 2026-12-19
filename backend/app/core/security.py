@@ -62,7 +62,7 @@ async def get_current_principal(
 
     email = (decoded.get("email") or "").lower()
     email_verified = bool(decoded.get("email_verified", False))
-    name = decoded.get("name") or (email.split("@")[0] if email else "ClinicQ User")
+    name = decoded.get("name") or (email.split("@")[0] if email else "GetMyDoctor User")
     is_admin = bool(
         email
         and email == settings.PLATFORM_ADMIN_EMAIL.lower()

@@ -1,1 +1,1 @@
-# ClinicQ FastAPI Backend Package
+# GetMyDoctor FastAPI Backend Package

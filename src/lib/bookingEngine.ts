@@ -46,11 +46,55 @@ export function formatINR(amount: number): string {
   }).format(amount);
 }
 
+export const IST_TIMEZONE = 'Asia/Kolkata';
+
 export function todayISTDate(): string {
-  const now = new Date();
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const ist = new Date(now.getTime() + (now.getTimezoneOffset() * 60 * 1000 + istOffset));
-  return ist.toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function currentISTYear(): number {
+  return Number(todayISTDate().slice(0, 4));
+}
+
+function toValidDate(input: unknown): Date | null {
+  if (!input) return null;
+  if (input instanceof Date) return Number.isNaN(input.getTime()) ? null : input;
+  if (typeof input === 'string' || typeof input === 'number') {
+    const dt = new Date(input);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  if (typeof input === 'object' && input !== null) {
+    const maybe = input as { toDate?: () => Date; seconds?: number };
+    if (typeof maybe.toDate === 'function') {
+      const dt = maybe.toDate();
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    }
+    if (typeof maybe.seconds === 'number') {
+      const dt = new Date(maybe.seconds * 1000);
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    }
+  }
+  return null;
+}
+
+export function formatDateTimeIST(input: unknown): string {
+  const dt = toValidDate(input);
+  if (!dt) return '';
+  const formatted = new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST_TIMEZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(dt);
+  return `${formatted.replace(/\bam\b/gi, 'AM').replace(/\bpm\b/gi, 'PM')} IST`;
 }
 
 export function addDays(dateStr: string, days: number): string {
@@ -80,13 +124,13 @@ export function format12h(hhmm: string): string {
 }
 
 export function formatDateLabel(dateStr: string): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const dt = new Date(`${dateStr}T12:00:00+05:30`);
   return dt.toLocaleDateString('en-IN', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
-    timeZone: 'UTC',
+    timeZone: IST_TIMEZONE,
   });
 }
 
@@ -618,6 +662,43 @@ export async function generateSessionsForDoctorClinic(
   return createdCount;
 }
 
+/**
+ * Refreshes future open sessions with zero bookings after a doctor's weekly hours
+ * or booking rules are updated, preserving any session that already has appointments.
+ */
+export async function syncFutureSessionsForDoctorClinic(
+  doctorClinic: DoctorClinic,
+  exceptions: ScheduleException[],
+  daysAhead = 14
+): Promise<{ created: number; replaced: number }> {
+  const today = todayISTDate();
+  const existingQ = query(
+    collection(db, 'sessions'),
+    where('orgId', '==', doctorClinic.orgId),
+    where('doctorClinicId', '==', doctorClinic.id),
+    limit(80)
+  );
+  const existingSnap = await getDocs(existingQ);
+
+  const deleteBatch = writeBatch(db);
+  let replaced = 0;
+
+  for (const d of existingSnap.docs) {
+    const sess = d.data() as Session;
+    if (sess.date >= today && sess.status === 'open' && sess.bookedCount === 0) {
+      deleteBatch.delete(d.ref);
+      replaced++;
+    }
+  }
+
+  if (replaced > 0) {
+    await deleteBatch.commit();
+  }
+
+  const created = await generateSessionsForDoctorClinic(doctorClinic, exceptions, daysAhead);
+  return { created, replaced };
+}
+
 export async function cancelSessionAndNotifyAppointments(
   sessionId: string,
   orgId: string,
@@ -683,7 +764,7 @@ export async function createInvoiceTransactional(params: {
       if (!orgSnap.exists()) throw new Error('Organization not found.');
       const orgData = orgSnap.data();
 
-      const currentYear = new Date().getFullYear();
+      const currentYear = currentISTYear();
       const lastNo =
         orgData.invoiceCounterYear === currentYear ? Number(orgData.invoiceCounterLastNo || 0) : 0;
       const nextNo = lastNo + 1;

@@ -22,7 +22,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "ClinicQ API"
+    APP_NAME: str = "GetMyDoctor API"
     API_V1_PREFIX: str = "/api/v1"
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/clinicq"
     FIREBASE_PROJECT_ID: str = _default_firebase_project_id()

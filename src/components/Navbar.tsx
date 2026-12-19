@@ -30,7 +30,6 @@ export function Navbar() {
       ? 'clinic'
       : 'patient');
 
-  const clinicHome = organizations.length > 0 ? '/clinic/reception' : '/clinic/settings';
 
   const navLinks = !user
     ? [
@@ -53,12 +52,15 @@ export function Navbar() {
         { to: '/app/invoices', label: 'My Invoices' },
       ];
 
-  const brandTarget = !user ? '/' : activePortal === 'clinic' ? clinicHome : '/app/visits';
+  const brandTarget = '/home';
 
   const isActive = (path: string) => {
     const [pathname, search] = path.split('?');
     if (search) {
       return location.pathname === pathname && location.search === `?${search}`;
+    }
+    if (pathname === '/clinics' && location.pathname === '/') {
+      return true;
     }
     return location.pathname === pathname || (pathname !== '/' && location.pathname.startsWith(pathname));
   };
@@ -71,9 +73,9 @@ export function Navbar() {
           to={brandTarget}
           className="font-display text-xl font-bold tracking-tight text-foreground whitespace-nowrap shrink-0 inline-flex items-center gap-0.5"
         >
-          <span>Clinic</span>
+          <span>GetMy</span>
           <span className="rounded-md bg-token px-1.5 py-0.5 text-token-foreground leading-none">
-            Q
+            Doctor
           </span>
         </Link>
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import {
   collection,
   doc,
@@ -111,6 +112,7 @@ function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic 
       docQueue.find((a) => a.sessionId === activeSession.id && a.status === 'booked');
     if (!next) {
       setStatusMsg('No waiting patients in today’s queue.');
+      toast.info('No waiting patients in today’s queue.');
       return;
     }
     setBusy(true);
@@ -122,8 +124,12 @@ function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic 
         nextTokenNo: next.tokenNo,
       });
       setSelectedApptId(next.id);
-      setStatusMsg(`Called Token #${next.tokenNo} (${next.patientName}).`);
+      const okMsg = `Called Token #${next.tokenNo} (${next.patientName}).`;
+      setStatusMsg(okMsg);
+      toast.success(okMsg);
       await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to call next token.');
     } finally {
       setBusy(false);
     }
@@ -141,12 +147,14 @@ function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic 
         status: markComplete ? 'completed' : activeAppt.status,
         updatedAt: serverTimestamp(),
       });
-      setStatusMsg(
-        markComplete
-          ? `Visit completed & notes saved for ${activeAppt.patientName}.`
-          : 'Consultation notes saved.'
-      );
+      const okMsg = markComplete
+        ? `Visit completed & notes saved for ${activeAppt.patientName}.`
+        : 'Consultation notes saved.';
+      setStatusMsg(okMsg);
+      toast.success(okMsg);
       await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to save consultation notes.');
     } finally {
       setBusy(false);
     }

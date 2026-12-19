@@ -1,4 +1,4 @@
-# ClinicQ Security Specification (Phase 0 TDD)
+# GetMyDoctor Security Specification (Phase 0 TDD)
 
 ## 1. Core Data Invariants
 1. **Owner & Role Integrity**: No user may grant themselves `isPlatformAdmin: true`, verify their own clinic (`verificationStatus: 'verified'`), or join an organization as staff without an existing owner/admin invite (unless creating their own new organization where they are `owner`).

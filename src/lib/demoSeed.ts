@@ -1,19 +1,19 @@
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { addDays, parseTimeToMinutes, todayISTDate } from './bookingEngine';
+import { addDays, currentISTYear, parseTimeToMinutes, todayISTDate } from './bookingEngine';
 import type { WeeklyScheduleSlot } from '../types/clinicq';
 
 export const SAMPLE_CLINIC_CARDS = [
   {
     name: 'Swasthya Polyclinic & Diagnostics',
-    city: 'Bengaluru',
-    area: 'Indiranagar, 100 Feet Road',
+    city: 'Kochi',
+    area: 'Edappally, Ernakulam',
     specialties: ['General Medicine', 'Cardiology', 'Diagnostics'],
-    languages: ['English', 'Kannada', 'Hindi'],
+    languages: ['English', 'Malayalam', 'Hindi'],
     feeRange: '₹600 – ₹1,100',
     imageKey: 'bengaluru',
-    slug: 'swasthya-indiranagar',
+    slug: 'swasthya-edappally',
     modeLabel: 'Token & Slot modes',
   },
   {
@@ -30,7 +30,7 @@ export const SAMPLE_CLINIC_CARDS = [
 ];
 
 /**
- * Explicit, user-triggered sample data initializer for trying ClinicQ end-to-end.
+ * Explicit, user-triggered sample data initializer for trying GetMyDoctor end-to-end.
  * Creates 1 organization, 2 clinics, 3 doctors, and 5 days of sessions.
  * Uses sequential batches so parent documents exist before rule exists() checks run.
  */
@@ -55,11 +55,11 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
       name: 'Swasthya Care Network',
       legalName: 'Swasthya Healthcare Services Pvt Ltd',
       gstin: '29AABCS1429B1ZN',
-      licenseNo: 'KA-BLR-CLN-2026-412',
+      licenseNo: 'KL-EKM-CLN-2026-412',
       slug: `swasthya-care-${user.uid.slice(0, 5).toLowerCase()}`,
       status: 'pending',
       plan: 'growth',
-      invoiceCounterYear: new Date().getFullYear(),
+      invoiceCounterYear: currentISTYear(),
       invoiceCounterLastNo: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -68,7 +68,7 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
     batch1.set(doc(db, 'organizations', orgId, 'members', user.uid), {
       orgId,
       userId: user.uid,
-      email: (user.email || 'owner@clinicq.in').toLowerCase(),
+      email: (user.email || 'owner@getmydoctor.in').toLowerCase(),
       fullName: user.displayName || 'Clinic Owner',
       role: 'owner',
       clinicIds: [clinic1Id, clinic2Id],
@@ -81,7 +81,7 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
       orgId,
       orgName: 'Swasthya Care Network',
       userId: user.uid,
-      email: (user.email || 'owner@clinicq.in').toLowerCase(),
+      email: (user.email || 'owner@getmydoctor.in').toLowerCase(),
       role: 'owner',
       isActive: true,
       createdAt: serverTimestamp(),
@@ -115,15 +115,18 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
       orgId,
       ownerId: user.uid,
       name: 'Swasthya Polyclinic & Diagnostics',
-      slug: `swasthya-indiranagar-${user.uid.slice(0, 4).toLowerCase()}`,
-      address: '418, 100 Feet Road, HAL 2nd Stage, Indiranagar',
-      city: 'Bengaluru',
-      area: 'Indiranagar',
-      phone: '+91 80 4123 8890',
+      slug: `swasthya-edappally-${user.uid.slice(0, 4).toLowerCase()}`,
+      address: '42/18, NH Bypass Road, Edappally, Ernakulam',
+      city: 'Kochi',
+      area: 'Edappally',
+      phone: '+91 484 234 8890',
       timezone: 'Asia/Kolkata',
       specialties: ['General Medicine', 'Cardiology'],
-      languages: ['English', 'Kannada', 'Hindi'],
+      languages: ['English', 'Malayalam', 'Hindi'],
       openingHours: 'Mon–Sat · 09:30 AM – 01:30 PM, 05:00 PM – 08:30 PM',
+      mapUrl: 'https://www.google.com/maps/search/?api=1&query=9.9816,76.2999',
+      latitude: 9.9816,
+      longitude: 76.2999,
       bookingWindowDays: 14,
       cutoffMinutes: 30,
       walkinReservePct: 20,
@@ -147,6 +150,9 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
       specialties: ['Pediatrics', 'General Medicine'],
       languages: ['English', 'Marathi', 'Hindi'],
       openingHours: 'Mon–Sat · 10:00 AM – 01:00 PM, 05:30 PM – 08:00 PM',
+      mapUrl: 'https://www.google.com/maps/search/?api=1&query=19.0607,72.8362',
+      latitude: 19.0607,
+      longitude: 72.8362,
       bookingWindowDays: 14,
       cutoffMinutes: 30,
       walkinReservePct: 25,
@@ -173,13 +179,13 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
         id: `dc_ananya_${user.uid.slice(0, 5)}`,
         clinicId: clinic1Id,
         clinicName: 'Swasthya Polyclinic & Diagnostics',
-        clinicCity: 'Bengaluru',
+        clinicCity: 'Kochi',
         doctorName: 'Dr. Ananya Deshmukh',
         qualifications: 'MBBS, MD (Internal Medicine)',
         specialty: 'General Medicine',
-        registrationNo: 'KMC-74821',
+        registrationNo: 'TCMC-74821',
         experienceYears: 14,
-        languages: ['English', 'Kannada', 'Hindi'],
+        languages: ['English', 'Malayalam', 'Hindi'],
         bio: 'Senior consultant physician focused on fever workups, diabetes care, hypertension, and preventive adult health.',
         photoKey: 'ananya',
         fee: 650,
@@ -195,13 +201,13 @@ export async function seedDemoClinicCatalog(user: User, asAdmin: boolean): Promi
         id: `dc_rohan_${user.uid.slice(0, 5)}`,
         clinicId: clinic1Id,
         clinicName: 'Swasthya Polyclinic & Diagnostics',
-        clinicCity: 'Bengaluru',
+        clinicCity: 'Kochi',
         doctorName: 'Dr. Rohan Kulkarni',
         qualifications: 'MBBS, MD, DM (Cardiology)',
         specialty: 'Cardiology',
-        registrationNo: 'KMC-81209',
+        registrationNo: 'TCMC-81209',
         experienceYears: 11,
-        languages: ['English', 'Hindi', 'Marathi'],
+        languages: ['English', 'Malayalam', 'Hindi'],
         bio: 'Preventive cardiologist specializing in ECG/Echo evaluation, lipid management, and cardiac risk screening.',
         photoKey: 'rohan',
         fee: 1100,

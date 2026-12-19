@@ -1,4 +1,4 @@
-# ClinicQ Python FastAPI Backend
+# GetMyDoctor Python FastAPI Backend
 
 FastAPI + SQLAlchemy 2.0 (async) + `asyncpg` + PostgreSQL backend authenticated with Firebase Auth ID tokens (`firebase-admin`).
 

@@ -102,6 +102,10 @@ export interface Clinic {
   specialties: string[];
   languages: string[];
   openingHours?: string;
+  mapUrl?: string;
+  latitude?: number;
+  longitude?: number;
+  placeId?: string;
   bookingWindowDays: number;
   cutoffMinutes: number;
   walkinReservePct: number;
@@ -132,6 +136,7 @@ export interface DoctorClinic {
   languages?: string[];
   bio?: string;
   photoKey?: string;
+  photoUrl?: string;
   fee: number;
   followupFee?: number;
   followupDays?: number;
