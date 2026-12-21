@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { collection, doc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { CheckCircle2, Clock, ExternalLink, MapPin, Phone } from 'lucide-react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
-import { db } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
+import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
 import { DoctorAvatar } from '../components/DoctorAvatar';
@@ -25,6 +25,20 @@ import {
   hasGoogleMapsKey,
 } from '../lib/mapsUtils';
 import type { Clinic, DoctorClinic, Session } from '../types/clinicq';
+
+async function fetchOpenSessions(clinicId: string): Promise<Session[]> {
+  const { data, error } = await supabase
+    .from('sessions')
+    .select('*')
+    .eq('clinic_id', clinicId)
+    .eq('status', 'open')
+    .gte('date', todayISTDate())
+    .order('date', { ascending: true })
+    .order('start_time', { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return camelize<Session[]>(data ?? []);
+}
 
 export function ClinicDetailPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -74,60 +88,35 @@ export function ClinicDetailPage() {
       if (!slug) return;
       setLoading(true);
       try {
-        let clinicSnap = await getDocs(
-          query(
-            collection(db, 'clinics'),
-            where('slug', '==', slug),
-            where('isPublished', '==', true),
-            where('verificationStatus', '==', 'verified'),
-            limit(1)
-          )
-        );
-        if (clinicSnap.empty && user) {
-          clinicSnap = await getDocs(
-            isPlatformAdmin
-              ? query(collection(db, 'clinics'), where('slug', '==', slug), limit(1))
-              : query(
-                  collection(db, 'clinics'),
-                  where('slug', '==', slug),
-                  where('ownerId', '==', user.uid),
-                  limit(1)
-                )
-          );
-        }
+        // Row Level Security decides visibility: public clinics for everyone,
+        // unverified ones only for their own staff and platform admins.
+        const { data: clinicRow, error: clinicErr } = await supabase
+          .from('clinics')
+          .select('*')
+          .eq('slug', slug)
+          .maybeSingle();
+        if (clinicErr) throw clinicErr;
         if (!active) return;
-        if (clinicSnap.empty) {
+        if (!clinicRow) {
           setClinic(null);
           setLoading(false);
           return;
         }
-        const c = { id: clinicSnap.docs[0].id, ...clinicSnap.docs[0].data() } as Clinic;
+        const c = camelize<Clinic>(clinicRow);
         setClinic(c);
 
-        const [docSnap, sessSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'doctor_clinics'),
-              where('clinicId', '==', c.id),
-              where('isActive', '==', true),
-              limit(30)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, 'sessions'),
-              where('clinicId', '==', c.id),
-              where('status', '==', 'open'),
-              limit(100)
-            )
-          ),
+        const [docRes, sessList] = await Promise.all([
+          supabase
+            .from('doctor_clinics')
+            .select('*')
+            .eq('clinic_id', c.id)
+            .eq('is_active', true)
+            .limit(30),
+          fetchOpenSessions(c.id),
         ]);
+        if (docRes.error) throw docRes.error;
         if (!active) return;
-        const docsList = docSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DoctorClinic));
-        const sessList = sessSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Session))
-          .filter((s) => s.date >= todayISTDate())
-          .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+        const docsList = camelize<DoctorClinic[]>(docRes.data ?? []);
 
         setDoctors(docsList);
         setSessions(sessList);
@@ -217,14 +206,17 @@ export function ClinicDetailPage() {
     setBookingBusy(true);
     try {
       if (!consents.some((c) => c.type === 'data_processing' && c.granted)) {
-        const consentId = makeId('cns');
-        await setDoc(doc(db, 'users', user.uid, 'consents', consentId), {
-          userId: user.uid,
-          type: 'data_processing',
-          granted: true,
-          grantedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const { error: consentErr } = await supabase.from('consents').upsert(
+          {
+            id: makeId('cns'),
+            user_id: user.uid,
+            type: 'data_processing',
+            granted: true,
+            granted_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id,type' }
+        );
+        if (consentErr) throw consentErr;
         refreshUserData();
       }
 
@@ -254,20 +246,7 @@ export function ClinicDetailPage() {
       });
       toast.success(`Booking confirmed! Token #${res.tokenNo} with ${selectedDoctor.doctorName}.`);
 
-      const sessSnap = await getDocs(
-        query(
-          collection(db, 'sessions'),
-          where('clinicId', '==', clinic!.id),
-          where('status', '==', 'open'),
-          limit(100)
-        )
-      );
-      setSessions(
-        sessSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Session))
-          .filter((s) => s.date >= todayISTDate())
-          .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))
-      );
+      setSessions(await fetchOpenSessions(clinic!.id));
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to confirm booking.';
       setBookingError(msg);

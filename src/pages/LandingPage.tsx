@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { ArrowRight, CalendarCheck2, Clock, FileCheck2, MapPin } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
+import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
 import { SAMPLE_CLINIC_CARDS } from '../lib/demoSeed';
@@ -19,16 +19,15 @@ export function LandingPage() {
     let active = true;
     async function load() {
       try {
-        const snap = await getDocs(
-          query(
-            collection(db, 'clinics'),
-            where('isPublished', '==', true),
-            where('verificationStatus', '==', 'verified'),
-            limit(6)
-          )
-        );
+        const { data, error } = await supabase
+          .from('clinics')
+          .select('*')
+          .eq('is_published', true)
+          .eq('verification_status', 'verified')
+          .limit(6);
+        if (error) throw error;
         if (active) {
-          setLiveClinics(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Clinic)));
+          setLiveClinics(camelize<Clinic[]>(data ?? []));
         }
       } catch (err) {
         console.error('Error loading featured clinics:', err);

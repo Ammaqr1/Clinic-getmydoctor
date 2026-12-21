@@ -165,15 +165,7 @@ export function SignInPage() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete sign in.';
-      if (msg.includes('popup-blocked')) {
-        setErrorMsg(
-          'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
-        );
-      } else if (msg.includes('popup-closed-by-user')) {
-        setErrorMsg('Sign-in was cancelled before completing.');
-      } else {
-        setErrorMsg(msg);
-      }
+      setErrorMsg(msg);
     } finally {
       setBusy(false);
     }

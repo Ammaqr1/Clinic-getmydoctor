@@ -21,7 +21,8 @@ import type {
   ScheduleException,
   Session,
 } from '../types/clinicq';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { supabase } from './supabase';
 
 export function makeSlug(input: string): string {
   return (
@@ -177,7 +178,8 @@ export async function logAuditEvent(params: {
   entityId?: string;
   summary: string;
 }): Promise<void> {
-  const user = auth.currentUser;
+  const { data: authData } = await supabase.auth.getUser();
+  const user = authData.user ? { uid: authData.user.id, email: authData.user.email } : null;
   if (!user) return;
   const logId = makeId('log');
   try {
@@ -212,167 +214,41 @@ export interface BookAppointmentInput {
 }
 
 /**
- * Shared Booking Engine (Rule 7.1):
- * Single source of truth used by both Patient Web App and Clinic Reception Walk-ins.
- * Enforces walk-in reserve limits for online bookings, atomic token allocation,
- * and conflict detection for fixed-slot bookings.
+ * Booking is a single Postgres function (book_appointment) that locks the session row,
+ * enforces the walk-in reserve and slot uniqueness, and allocates the token atomically.
+ * Used by both the patient web app and reception walk-ins; the database checks who is calling.
  */
 export async function bookAppointmentTransactional(
   input: BookAppointmentInput
 ): Promise<{ appointmentId: string; tokenNo: number; slotTime?: string }> {
-  const appointmentId = makeId('appt');
-  const sessionRef = doc(db, 'sessions', input.sessionId);
-  const apptRef = doc(db, 'appointments', appointmentId);
-
-  try {
-    const result = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(sessionRef);
-      if (!snap.exists()) {
-        throw new Error('Selected session was not found.');
-      }
-      const session = { id: snap.id, ...snap.data() } as Session;
-
-      if (session.status !== 'open') {
-        throw new Error('This session is no longer open for bookings.');
-      }
-
-      const isOnline = input.channel === 'web' || input.channel === 'whatsapp';
-      const maxAllowed = isOnline ? getOnlineCapacityLimit(session) : session.capacity;
-
-      if (session.bookedCount >= maxAllowed) {
-        if (isOnline && session.bookedCount < session.capacity) {
-          throw new Error(
-            'Online quota for this session is full. Remaining slots are reserved for clinic walk-ins.'
-          );
-        }
-        throw new Error('This session has reached full capacity.');
-      }
-
-      let chosenSlot = input.slotTime || '';
-      const updatedTakenSlots = [...(session.takenSlots || [])];
-
-      if (session.mode === 'slot') {
-        const allSlots = computeSlotsForSession(session);
-        if (!chosenSlot) {
-          const freeSlot = allSlots.find((s) => !updatedTakenSlots.includes(s));
-          if (!freeSlot) {
-            throw new Error('No free time slots remain in this session.');
-          }
-          chosenSlot = freeSlot;
-        }
-        if (!allSlots.includes(chosenSlot)) {
-          throw new Error('Invalid time slot selected for this session.');
-        }
-        if (updatedTakenSlots.includes(chosenSlot)) {
-          throw new Error(
-            `Slot ${format12h(chosenSlot)} was just taken. Please pick another available slot.`
-          );
-        }
-        updatedTakenSlots.push(chosenSlot);
-      }
-
-      const assignedTokenNo = session.nextTokenNo;
-
-      tx.update(sessionRef, {
-        nextTokenNo: assignedTokenNo + 1,
-        bookedCount: session.bookedCount + 1,
-        takenSlots: updatedTakenSlots,
-        updatedAt: serverTimestamp(),
-      });
-
-      const apptPayload = cleanOptional({
-        orgId: session.orgId,
-        clinicId: session.clinicId,
-        clinicName: session.clinicName || '',
-        sessionId: session.id,
-        doctorClinicId: session.doctorClinicId,
-        doctorName: session.doctorName || '',
-        patientUserId: input.patientUserId || '',
-        patientProfileId: input.patientProfileId || '',
-        patientName: input.patientName.trim().slice(0, 120),
-        patientPhone: (input.patientPhone || '').trim().slice(0, 20),
-        patientRelation: input.patientRelation || 'self',
-        channel: input.channel,
-        date: session.date,
-        startTime: session.startTime,
-        mode: session.mode,
-        slotTime: chosenSlot,
-        tokenNo: assignedTokenNo,
-        status: 'booked' as AppointmentStatus,
-        reason: (input.reason || '').trim().slice(0, 300),
-        cancelReason: '',
-        doctorNotes: '',
-        prescriptionText: '',
-        sharedWithPatient: false,
-        invoiceId: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      tx.set(apptRef, apptPayload);
-
-      return {
-        appointmentId,
-        tokenNo: assignedTokenNo,
-        slotTime: chosenSlot || undefined,
-      };
-    });
-
-    return result;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(error, OperationType.WRITE, `appointments/${appointmentId}`);
-    }
-    throw error;
-  }
+  const { data, error } = await supabase.rpc('book_appointment', {
+    p_session_id: input.sessionId,
+    p_patient_name: input.patientName,
+    p_channel: input.channel,
+    p_patient_phone: input.patientPhone || null,
+    p_patient_relation: input.patientRelation || 'self',
+    p_patient_profile_id: input.patientProfileId || null,
+    p_slot_time: input.slotTime || null,
+    p_reason: input.reason || null,
+  });
+  if (error) throw new Error(error.message);
+  const appt = data as { id: string; token_no: number; slot_time: string | null };
+  return {
+    appointmentId: appt.id,
+    tokenNo: appt.token_no,
+    slotTime: appt.slot_time || undefined,
+  };
 }
 
 export async function cancelAppointmentTransactional(
   appointmentId: string,
   cancelReason: string
 ): Promise<void> {
-  const apptRef = doc(db, 'appointments', appointmentId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const apptSnap = await tx.get(apptRef);
-      if (!apptSnap.exists()) throw new Error('Appointment not found.');
-      const appt = { id: apptSnap.id, ...apptSnap.data() } as Appointment;
-
-      if (['completed', 'no_show', 'cancelled'].includes(appt.status)) {
-        throw new Error(`Cannot cancel an appointment that is already ${appt.status}.`);
-      }
-
-      const sessionRef = doc(db, 'sessions', appt.sessionId);
-      const sessionSnap = await tx.get(sessionRef);
-
-      tx.update(apptRef, {
-        status: 'cancelled',
-        cancelReason: cancelReason.trim().slice(0, 300) || 'Cancelled',
-        updatedAt: serverTimestamp(),
-      });
-
-      // Rule 7.1: Tokens are never renumbered; cancelled slot is freed in slot mode.
-      if (sessionSnap.exists()) {
-        const session = sessionSnap.data() as Session;
-        if (session.status === 'open') {
-          const updatedTakenSlots =
-            appt.mode === 'slot' && appt.slotTime
-              ? (session.takenSlots || []).filter((s) => s !== appt.slotTime)
-              : session.takenSlots || [];
-          tx.update(sessionRef, {
-            bookedCount: Math.max(0, session.bookedCount - 1),
-            takenSlots: updatedTakenSlots,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(error, OperationType.UPDATE, `appointments/${appointmentId}`);
-    }
-    throw error;
-  }
+  const { error } = await supabase.rpc('cancel_appointment', {
+    p_appointment_id: appointmentId,
+    p_reason: cancelReason,
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function rescheduleAppointmentTransactional(params: {
@@ -380,132 +256,14 @@ export async function rescheduleAppointmentTransactional(params: {
   newSessionId: string;
   newSlotTime?: string;
 }): Promise<{ appointmentId: string; tokenNo: number; slotTime?: string }> {
-  const newApptId = makeId('appt');
-  const oldApptRef = doc(db, 'appointments', params.oldAppointmentId);
-  const newSessionRef = doc(db, 'sessions', params.newSessionId);
-  const newApptRef = doc(db, 'appointments', newApptId);
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const oldApptSnap = await tx.get(oldApptRef);
-      if (!oldApptSnap.exists()) throw new Error('Original appointment not found.');
-      const oldAppt = { id: oldApptSnap.id, ...oldApptSnap.data() } as Appointment;
-
-      if (['completed', 'no_show', 'cancelled'].includes(oldAppt.status)) {
-        throw new Error('Cannot reschedule a completed or cancelled appointment.');
-      }
-
-      const oldSessionRef = doc(db, 'sessions', oldAppt.sessionId);
-      const oldSessionSnap = await tx.get(oldSessionRef);
-      const newSessionSnap =
-        params.newSessionId === oldAppt.sessionId ? oldSessionSnap : await tx.get(newSessionRef);
-
-      if (!newSessionSnap.exists()) throw new Error('Target session not found.');
-      const targetSession = { id: newSessionSnap.id, ...newSessionSnap.data() } as Session;
-      if (targetSession.status !== 'open') {
-        throw new Error('Target session is not open for bookings.');
-      }
-
-      const isSameSession = params.newSessionId === oldAppt.sessionId;
-      const effectiveBookedCount = isSameSession
-        ? Math.max(0, targetSession.bookedCount - 1)
-        : targetSession.bookedCount;
-      const maxAllowed = getOnlineCapacityLimit(targetSession);
-      if (effectiveBookedCount >= maxAllowed) {
-        throw new Error('Target session has reached online booking capacity.');
-      }
-
-      let updatedOldTakenSlots = oldSessionSnap.exists()
-        ? [...((oldSessionSnap.data() as Session).takenSlots || [])]
-        : [];
-      if (oldAppt.mode === 'slot' && oldAppt.slotTime) {
-        updatedOldTakenSlots = updatedOldTakenSlots.filter((s) => s !== oldAppt.slotTime);
-      }
-
-      let chosenSlot = params.newSlotTime || '';
-      const updatedTargetTakenSlots = isSameSession
-        ? [...updatedOldTakenSlots]
-        : [...(targetSession.takenSlots || [])];
-
-      if (targetSession.mode === 'slot') {
-        const allSlots = computeSlotsForSession(targetSession);
-        if (!chosenSlot) {
-          const freeSlot = allSlots.find((s) => !updatedTargetTakenSlots.includes(s));
-          if (!freeSlot) throw new Error('No free slots left in target session.');
-          chosenSlot = freeSlot;
-        }
-        if (updatedTargetTakenSlots.includes(chosenSlot)) {
-          throw new Error(`Slot ${format12h(chosenSlot)} was just taken. Please pick another slot.`);
-        }
-        updatedTargetTakenSlots.push(chosenSlot);
-      }
-
-      const assignedTokenNo = targetSession.nextTokenNo;
-
-      tx.update(oldApptRef, {
-        status: 'cancelled',
-        cancelReason: 'Rescheduled to another session',
-        updatedAt: serverTimestamp(),
-      });
-
-      if (!isSameSession && oldSessionSnap.exists()) {
-        const oldSess = oldSessionSnap.data() as Session;
-        if (oldSess.status === 'open') {
-          tx.update(oldSessionRef, {
-            bookedCount: Math.max(0, oldSess.bookedCount - 1),
-            takenSlots: updatedOldTakenSlots,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      tx.update(newSessionRef, {
-        nextTokenNo: assignedTokenNo + 1,
-        bookedCount: effectiveBookedCount + 1,
-        takenSlots: updatedTargetTakenSlots,
-        updatedAt: serverTimestamp(),
-      });
-
-      tx.set(
-        newApptRef,
-        cleanOptional({
-          orgId: targetSession.orgId,
-          clinicId: targetSession.clinicId,
-          clinicName: targetSession.clinicName || oldAppt.clinicName || '',
-          sessionId: targetSession.id,
-          doctorClinicId: targetSession.doctorClinicId,
-          doctorName: targetSession.doctorName || oldAppt.doctorName || '',
-          patientUserId: oldAppt.patientUserId || '',
-          patientProfileId: oldAppt.patientProfileId || '',
-          patientName: oldAppt.patientName,
-          patientPhone: oldAppt.patientPhone || '',
-          patientRelation: oldAppt.patientRelation || 'self',
-          channel: oldAppt.channel,
-          date: targetSession.date,
-          startTime: targetSession.startTime,
-          mode: targetSession.mode,
-          slotTime: chosenSlot,
-          tokenNo: assignedTokenNo,
-          status: 'booked',
-          reason: oldAppt.reason || '',
-          cancelReason: '',
-          doctorNotes: '',
-          prescriptionText: '',
-          sharedWithPatient: false,
-          invoiceId: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
-
-      return { appointmentId: newApptId, tokenNo: assignedTokenNo, slotTime: chosenSlot || undefined };
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(error, OperationType.WRITE, `appointments/${newApptId}`);
-    }
-    throw error;
-  }
+  const { data, error } = await supabase.rpc('reschedule_appointment', {
+    p_appointment_id: params.oldAppointmentId,
+    p_new_session_id: params.newSessionId,
+    p_new_slot_time: params.newSlotTime || null,
+  });
+  if (error) throw new Error(error.message);
+  const appt = data as { id: string; token_no: number; slot_time: string | null };
+  return { appointmentId: appt.id, tokenNo: appt.token_no, slotTime: appt.slot_time || undefined };
 }
 
 export async function callNextTokenTransactional(params: {

@@ -1,17 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  where,
-} from 'firebase/firestore';
 import { ClipboardList, FileText, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
+import { APPOINTMENT_SELECT, camelize, mapAppointment, mapInvoice } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import {
   computeEstimatedTime,
@@ -83,27 +75,32 @@ export function PatientVisitsPage() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const snap = await getDocs(
-        query(collection(db, 'appointments'), where('patientUserId', '==', uid), limit(60))
-      );
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() } as Appointment))
-        .sort((a, b) => (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || '')));
+      const { data, error } = await supabase
+        .from('appointments')
+        .select(APPOINTMENT_SELECT)
+        .eq('patient_user_id', uid)
+        .order('date', { ascending: false })
+        .order('start_time', { ascending: false })
+        .limit(60);
+      if (error) throw error;
+      const list = (data ?? []).map((r) => mapAppointment(r as never));
       setAppointments(list);
 
-      const sessionIds = Array.from(new Set(list.map((a) => a.sessionId))).slice(0, 20);
-      const sessDocs = await Promise.all(sessionIds.map((sid) => getDoc(doc(db, 'sessions', sid))));
+      const sessionIds = Array.from(new Set(list.map((a) => a.sessionId))).slice(0, 60);
       const map: Record<string, Session> = {};
-      sessDocs.forEach((sd) => {
-        if (sd.exists()) {
-          map[sd.id] = { id: sd.id, ...sd.data() } as Session;
-        }
-      });
+      if (sessionIds.length > 0) {
+        const { data: sessRows, error: sessErr } = await supabase
+          .from('sessions')
+          .select('*')
+          .in('id', sessionIds);
+        if (sessErr) throw sessErr;
+        camelize<Session[]>(sessRows ?? []).forEach((s) => {
+          map[s.id] = s;
+        });
+      }
       setSessionsMap(map);
     } catch (error) {
-      if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(error, OperationType.LIST, 'appointments');
-      }
+      console.error('Failed to load visits:', error);
       const msg = 'Unable to load your visits right now.';
       setErrorMsg(msg);
       toast.error(msg);
@@ -138,18 +135,17 @@ export function PatientVisitsPage() {
     setNewSessionId('');
     setNewSlot('');
     try {
-      const snap = await getDocs(
-        query(
-          collection(db, 'sessions'),
-          where('doctorClinicId', '==', appt.doctorClinicId),
-          where('status', '==', 'open'),
-          limit(30)
-        )
-      );
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() } as Session))
-        .filter((s) => s.date >= todayISTDate() && s.bookedCount < s.capacity)
-        .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+      const { data, error } = await supabase
+        .from('sessions')
+        .select('*')
+        .eq('doctor_clinic_id', appt.doctorClinicId)
+        .eq('status', 'open')
+        .gte('date', todayISTDate())
+        .order('date', { ascending: true })
+        .order('start_time', { ascending: true })
+        .limit(60);
+      if (error) throw error;
+      const list = camelize<Session[]>(data ?? []).filter((s) => s.bookedCount < s.capacity);
       setAltSessions(list);
       if (list.length > 0) setNewSessionId(list[0].id);
     } catch (err) {
@@ -181,14 +177,16 @@ export function PatientVisitsPage() {
 
   const openInvoice = async (invoiceId: string) => {
     try {
-      const snap = await getDoc(doc(db, 'invoices', invoiceId));
-      if (snap.exists()) {
-        setActiveInvoice({ id: snap.id, ...snap.data() } as Invoice);
-      }
+      const { data, error } = await supabase
+        .from('invoices')
+        .select('*')
+        .eq('id', invoiceId)
+        .maybeSingle();
+      if (error) throw error;
+      if (data) setActiveInvoice(mapInvoice(data));
     } catch (error) {
-      if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(error, OperationType.GET, `invoices/${invoiceId}`);
-      }
+      console.error('Failed to open invoice:', error);
+      toast.error('Unable to open this invoice.');
     }
   };
 
@@ -263,120 +261,144 @@ export function PatientVisitsPage() {
               </div>
             </Card>
           ) : (
-            <div className="space-y-4">
-              {upcomingList.map((appt) => {
-                const sess = sessionsMap[appt.sessionId];
-                const ahead = sess ? Math.max(0, appt.tokenNo - (sess.currentTokenNo || 0) - 1) : 0;
-                const liveEta = sess
-                  ? appt.slotTime
-                    ? format12h(appt.slotTime)
-                    : computeEstimatedTime(sess, appt.tokenNo - 1)
-                  : appt.startTime
-                    ? format12h(appt.startTime)
-                    : '';
-                const st = statusMeta(appt.status);
+            <Card className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <Table className="min-w-[900px]">
+                  <TableHeader className="bg-muted/80">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>Date</TableHead>
+                      <TableHead>Doctor &amp; Clinic</TableHead>
+                      <TableHead>Patient</TableHead>
+                      <TableHead className="text-right">Serving</TableHead>
+                      <TableHead className="text-right">Your Token</TableHead>
+                      <TableHead>Est. Time (IST)</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {upcomingList.map((appt) => {
+                      const sess = sessionsMap[appt.sessionId];
+                      const ahead = sess
+                        ? Math.max(0, appt.tokenNo - (sess.currentTokenNo || 0) - 1)
+                        : 0;
+                      const liveEta = sess
+                        ? appt.slotTime
+                          ? format12h(appt.slotTime)
+                          : computeEstimatedTime(sess, appt.tokenNo - 1)
+                        : appt.startTime
+                          ? format12h(appt.startTime)
+                          : '';
+                      const st = statusMeta(appt.status);
 
-                return (
-                  <Card
-                    key={appt.id}
-                    className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
-                  >
-                    <div className="space-y-2 flex-1">
-                      <p className="text-xs text-muted-foreground font-mono tabular-nums">
-                        {formatDateLabel(appt.date)} · {appt.clinicName || 'Clinic'} ·{' '}
-                        <span className={`${st.color} font-semibold uppercase`}>{st.label}</span>
-                      </p>
-                      <h2 className="font-display text-lg font-bold text-foreground">
-                        {appt.doctorName || 'Doctor'} — {appt.patientName} (
-                        {appt.patientRelation || 'self'})
-                      </h2>
-                      {appt.reason && (
-                        <p className="text-xs text-muted-foreground">Visit reason: {appt.reason}</p>
-                      )}
-                      {appt.sharedWithPatient && (appt.doctorNotes || appt.prescriptionText) && (
-                        <div className="mt-3 pt-3 border-t border-border text-xs text-foreground space-y-1">
-                          {appt.doctorNotes && (
-                            <p>
-                              <span className="font-semibold">Visit Notes: </span>
-                              <span className="text-muted-foreground">{appt.doctorNotes}</span>
+                      return (
+                        <TableRow key={appt.id}>
+                          <TableCell className="whitespace-nowrap font-semibold text-foreground">
+                            {formatDateLabel(appt.date)}
+                          </TableCell>
+                          <TableCell>
+                            <p className="font-semibold text-foreground">
+                              {appt.doctorName || 'Doctor'}
                             </p>
-                          )}
-                          {appt.prescriptionText && (
-                            <p className="whitespace-pre-line">
-                              <span className="font-semibold">Prescription: </span>
-                              <span className="text-muted-foreground font-mono">
-                                {appt.prescriptionText}
-                              </span>
+                            <p className="text-[11px] text-muted-foreground mt-0.5">
+                              {appt.clinicName || 'Clinic'}
                             </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
-                      <div className="bg-ink text-ink-foreground rounded-2xl px-4 py-3 flex items-center gap-4">
-                        {sess && (
-                          <div>
-                            <p className="text-[10px] uppercase tracking-wider text-ink-foreground/65">
-                              Serving
+                          </TableCell>
+                          <TableCell className="max-w-[260px]">
+                            <p className="font-medium text-foreground">{appt.patientName}</p>
+                            <p className="text-[11px] text-muted-foreground capitalize mt-0.5">
+                              {appt.patientRelation || 'self'}
+                              {appt.reason ? ` · ${appt.reason}` : ''}
                             </p>
-                            <p className="font-display font-mono tabular-nums text-lg font-bold">
-                              #{sess.currentTokenNo || 0}
-                            </p>
-                          </div>
-                        )}
-                        <div className="bg-token text-token-foreground rounded-xl px-3 py-1.5">
-                          <p className="text-[10px] uppercase tracking-wider font-semibold opacity-75">
-                            Token
-                          </p>
-                          <p className="font-display font-mono tabular-nums text-lg font-bold leading-tight">
-                            #{appt.tokenNo}
-                          </p>
-                        </div>
-                        <div className="text-xs font-mono tabular-nums text-ink-foreground/85">
-                          {liveEta && (
-                            <p>{appt.slotTime ? `${liveEta} IST` : `est. ${liveEta} IST`}</p>
-                          )}
-                          {sess && <p className="text-ink-foreground/65">{ahead} ahead</p>}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 justify-end">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={actionBusy === appt.id}
-                          onClick={() => openReschedule(appt)}
-                        >
-                          Reschedule
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline-destructive"
-                          size="sm"
-                          disabled={actionBusy === appt.id}
-                          onClick={() => handleCancel(appt.id)}
-                        >
-                          Cancel
-                        </Button>
-                        {appt.invoiceId && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => openInvoice(appt.invoiceId!)}
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            View Invoice
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
+                            {appt.sharedWithPatient &&
+                              (appt.doctorNotes || appt.prescriptionText) && (
+                                <div className="mt-2 pt-2 border-t border-border text-[11px] space-y-1 whitespace-normal">
+                                  {appt.doctorNotes && (
+                                    <p>
+                                      <span className="font-semibold">Visit Notes: </span>
+                                      <span className="text-muted-foreground">
+                                        {appt.doctorNotes}
+                                      </span>
+                                    </p>
+                                  )}
+                                  {appt.prescriptionText && (
+                                    <p className="whitespace-pre-line">
+                                      <span className="font-semibold">Prescription: </span>
+                                      <span className="text-muted-foreground font-mono">
+                                        {appt.prescriptionText}
+                                      </span>
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                          </TableCell>
+                          <TableCell className="text-right font-mono font-semibold tabular-nums text-foreground">
+                            {sess ? `#${sess.currentTokenNo || 0}` : '—'}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <span className="inline-block bg-token text-token-foreground rounded-lg px-2.5 py-1 font-mono font-bold tabular-nums">
+                              #{appt.tokenNo}
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap font-mono tabular-nums">
+                            {liveEta ? (
+                              <>
+                                <p className="text-foreground">
+                                  {appt.slotTime ? liveEta : `est. ${liveEta}`}
+                                </p>
+                                {sess && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {ahead} ahead
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              '—'
+                            )}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <span className={`${st.color} font-semibold uppercase`}>{st.label}</span>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={actionBusy === appt.id}
+                                onClick={() => openReschedule(appt)}
+                              >
+                                Reschedule
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline-destructive"
+                                size="sm"
+                                disabled={actionBusy === appt.id}
+                                onClick={() => handleCancel(appt.id)}
+                              >
+                                Cancel
+                              </Button>
+                              {appt.invoiceId && (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => openInvoice(appt.invoiceId!)}
+                                >
+                                  <FileText className="w-3.5 h-3.5" />
+                                  Invoice
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </Card>
           )
         ) : pastList.length === 0 ? (
           <Card className="p-10 text-center space-y-2">

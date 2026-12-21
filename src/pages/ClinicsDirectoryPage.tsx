@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import {
   Crosshair,
   ExternalLink,
@@ -13,8 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
-import { db } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
+import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
+import { Navbar } from '../components/Navbar';
 import { PatientWorkspaceLayout } from '../components/PatientWorkspaceLayout';
 import { getClinicImage } from '../lib/assets';
 import { formatINR, todayISTDate } from '../lib/bookingEngine';
@@ -149,29 +150,23 @@ export function ClinicsDirectoryPage() {
       setLoading(true);
       try {
         const today = todayISTDate();
-        const [clinicSnap, docSnap, sessSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'clinics'),
-              where('isPublished', '==', true),
-              where('verificationStatus', '==', 'verified'),
-              limit(50)
-            )
-          ),
-          getDocs(query(collection(db, 'doctor_clinics'), where('isActive', '==', true), limit(100))),
-          getDocs(
-            query(
-              collection(db, 'sessions'),
-              where('date', '==', today),
-              where('status', '==', 'open'),
-              limit(100)
-            )
-          ),
+        const [clinicRes, docRes, sessRes] = await Promise.all([
+          supabase
+            .from('clinics')
+            .select('*')
+            .eq('is_published', true)
+            .eq('verification_status', 'verified')
+            .limit(50),
+          supabase.from('doctor_clinics').select('*').eq('is_active', true).limit(100),
+          supabase.from('sessions').select('*').eq('date', today).eq('status', 'open').limit(100),
         ]);
+        if (clinicRes.error) throw clinicRes.error;
+        if (docRes.error) throw docRes.error;
+        if (sessRes.error) throw sessRes.error;
         if (!active) return;
-        setClinics(clinicSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Clinic)));
-        setDoctors(docSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DoctorClinic)));
-        setTodaySessions(sessSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Session)));
+        setClinics(camelize<Clinic[]>(clinicRes.data ?? []));
+        setDoctors(camelize<DoctorClinic[]>(docRes.data ?? []));
+        setTodaySessions(camelize<Session[]>(sessRes.data ?? []));
       } catch (err) {
         console.error('Failed to load clinic directory:', err);
       } finally {
@@ -680,5 +675,10 @@ export function ClinicsDirectoryPage() {
     );
   }
 
-  return directoryBody;
+  return (
+    <>
+      <Navbar />
+      {directoryBody}
+    </>
+  );
 }

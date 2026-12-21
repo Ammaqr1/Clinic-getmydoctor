@@ -3,6 +3,14 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { addDays, formatINR, todayISTDate } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table';
 import type { Appointment, Invoice, Organization } from '../../types/clinicq';
 
 function ClinicReportsContent({ org }: { org: Organization }) {
@@ -127,50 +135,70 @@ function ClinicReportsContent({ org }: { org: Organization }) {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-card border border-border rounded-2xl p-6 space-y-4 shadow-soft">
-              <h2 className="font-display text-base font-bold text-foreground">
+            <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-soft">
+              <h2 className="font-display text-base font-bold text-foreground p-4 pb-3">
                 Collections by Payment Method
               </h2>
-              <div className="space-y-3 text-sm">
-                {(['upi', 'cash', 'card'] as const).map((method) => (
-                  <div key={method} className="flex items-center justify-between">
-                    <span className="uppercase text-xs font-medium text-muted-foreground">
-                      {method}
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-foreground">
-                      {formatINR(metrics.byMethod[method] || 0)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <Table>
+                <TableHeader className="bg-muted/80">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Method</TableHead>
+                    <TableHead className="text-right">Collected</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(['upi', 'cash', 'card'] as const).map((method) => (
+                    <TableRow key={method}>
+                      <TableCell className="uppercase text-xs font-medium text-muted-foreground">
+                        {method}
+                      </TableCell>
+                      <TableCell className="text-right font-mono tabular-nums font-semibold text-foreground">
+                        {formatINR(metrics.byMethod[method] || 0)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
 
-            <div className="bg-card border border-border rounded-2xl p-6 space-y-4 shadow-soft">
-              <h2 className="font-display text-base font-bold text-foreground">
+            <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-soft">
+              <h2 className="font-display text-base font-bold text-foreground p-4 pb-3">
                 Bookings by Channel
               </h2>
-              <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">Patient Web App</span>
-                  <span className="font-mono tabular-nums font-semibold text-foreground">
-                    {metrics.webBookings}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Reception Walk-in
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold text-foreground">
-                    {metrics.walkins}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    WhatsApp (Phase 2)
-                  </span>
-                  <span className="font-mono tabular-nums text-muted-foreground">0</span>
-                </div>
-              </div>
+              <Table>
+                <TableHeader className="bg-muted/80">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Channel</TableHead>
+                    <TableHead className="text-right">Bookings</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow>
+                    <TableCell className="text-xs font-medium text-muted-foreground">
+                      Patient Web App
+                    </TableCell>
+                    <TableCell className="text-right font-mono tabular-nums font-semibold text-foreground">
+                      {metrics.webBookings}
+                    </TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell className="text-xs font-medium text-muted-foreground">
+                      Reception Walk-in
+                    </TableCell>
+                    <TableCell className="text-right font-mono tabular-nums font-semibold text-foreground">
+                      {metrics.walkins}
+                    </TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell className="text-xs font-medium text-muted-foreground">
+                      WhatsApp (Phase 2)
+                    </TableCell>
+                    <TableCell className="text-right font-mono tabular-nums text-muted-foreground">
+                      0
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
             </div>
           </div>
         </>

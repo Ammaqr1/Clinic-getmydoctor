@@ -1,5 +1,5 @@
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
+import type { AppUser as User } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { addDays, currentISTYear, parseTimeToMinutes, todayISTDate } from './bookingEngine';
 import type { WeeklyScheduleSlot } from '../types/clinicq';

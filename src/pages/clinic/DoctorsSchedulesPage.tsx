@@ -1209,93 +1209,105 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
               </Button>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredDoctors.map((d) => (
-                <Card key={d.id} className="p-5 flex flex-col justify-between gap-4">
-                  <div className="space-y-3">
-                    <div className="flex items-start gap-4">
-                      <DoctorAvatar
-                        name={d.doctorName}
-                        photoKey={d.photoKey}
-                        photoUrl={d.photoUrl}
-                        className="w-14 h-14 rounded-xl border border-border"
-                        textClassName="text-base"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-display text-base font-bold text-foreground">
-                            {d.doctorName}
-                          </h3>
-                          {d.isActive === false && (
-                            <span className="text-[11px] font-medium text-muted-foreground">
-                              · Paused
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {d.specialty}
-                          {d.qualifications ? ` · ${d.qualifications}` : ''}
-                          {d.experienceYears ? ` · ${d.experienceYears} yrs exp` : ''}
-                        </p>
-                        <p className="text-xs text-foreground mt-1 font-mono tabular-nums">
-                          {formatINR(d.fee)} ·{' '}
-                          {d.bookingMode === 'slot'
-                            ? `Fixed Slots (${d.slotMinutes}m)`
-                            : `Token Queue (max ${d.maxTokens})`}{' '}
-                          · {d.walkinReservePct}% walk-in reserve
-                        </p>
-                      </div>
-                    </div>
-
-                    {d.bio && (
-                      <p className="text-xs text-muted-foreground line-clamp-2">{d.bio}</p>
-                    )}
-
-                    <div className="bg-background border border-border rounded-xl px-3.5 py-2.5">
-                      <p className="text-[11px] font-semibold text-muted-foreground mb-0.5">
-                        Weekly Clinic Hours
-                      </p>
-                      <p className="text-xs text-foreground font-mono leading-relaxed">
-                        {summarizeWeeklySchedule(d.weeklySchedules)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEditDoctor(d, 'details')}
-                      >
-                        <UserPen className="w-3.5 h-3.5" />
-                        Edit Details
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEditDoctor(d, 'schedule')}
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Edit Hours
-                      </Button>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => handleGenerateSessions(d)}
-                    >
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                      Publish 14d Sessions
-                    </Button>
-                  </div>
-                </Card>
-              ))}
-            </div>
+            <Card className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <Table className="min-w-[980px]">
+                  <TableHeader className="bg-muted/80">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>Doctor</TableHead>
+                      <TableHead>Specialty</TableHead>
+                      <TableHead className="text-right">Fee</TableHead>
+                      <TableHead>Booking</TableHead>
+                      <TableHead>Weekly Clinic Hours</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredDoctors.map((d) => (
+                      <TableRow key={d.id} className={d.isActive === false ? 'opacity-70' : ''}>
+                        <TableCell>
+                          <div className="flex items-center gap-3 min-w-[200px]">
+                            <DoctorAvatar
+                              name={d.doctorName}
+                              photoKey={d.photoKey}
+                              photoUrl={d.photoUrl}
+                              className="w-10 h-10 rounded-lg border border-border shrink-0"
+                              textClassName="text-sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-foreground">{d.doctorName}</p>
+                              <p className="text-[11px] text-muted-foreground">
+                                {d.qualifications || '—'}
+                                {d.experienceYears ? ` · ${d.experienceYears} yrs exp` : ''}
+                              </p>
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-foreground">{d.specialty}</TableCell>
+                        <TableCell className="text-right font-mono tabular-nums text-foreground whitespace-nowrap">
+                          {formatINR(d.fee)}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <p className="text-foreground">
+                            {d.bookingMode === 'slot'
+                              ? `Fixed Slots (${d.slotMinutes}m)`
+                              : `Token Queue (max ${d.maxTokens})`}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {d.walkinReservePct}% walk-in reserve
+                          </p>
+                        </TableCell>
+                        <TableCell className="font-mono text-[11px] leading-relaxed text-foreground min-w-[200px]">
+                          {summarizeWeeklySchedule(d.weeklySchedules)}
+                        </TableCell>
+                        <TableCell>
+                          <span
+                            className={`text-xs font-semibold ${
+                              d.isActive === false ? 'text-muted-foreground' : 'text-success'
+                            }`}
+                          >
+                            {d.isActive === false ? 'PAUSED' : 'ACTIVE'}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditDoctor(d, 'details')}
+                            >
+                              <UserPen className="w-3.5 h-3.5" />
+                              Details
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditDoctor(d, 'schedule')}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Hours
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => handleGenerateSessions(d)}
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5" />
+                              Publish 14d
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </Card>
           )}
         </div>
       )}
@@ -1631,40 +1643,50 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
                   No leaves or schedule overrides added yet.
                 </p>
               ) : (
-                <div className="max-h-48 overflow-y-auto divide-y divide-border">
-                  {exceptions.map((ex) => {
-                    const docName =
-                      doctors.find((d) => d.id === ex.doctorClinicId)?.doctorName || 'Doctor';
-                    return (
-                      <div
-                        key={ex.id}
-                        className="py-2.5 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-medium text-foreground truncate">
-                            {docName} · {formatDateLabel(ex.date)}
-                          </p>
-                          <p className="text-muted-foreground font-mono text-[11px] truncate">
-                            {ex.type === 'leave'
-                              ? 'Day Off / Leave'
-                              : `${format12h(ex.startTime || '10:00')}–${format12h(ex.endTime || '13:00')}`}
-                            {ex.reason ? ` · ${ex.reason}` : ''}
-                          </p>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={busy}
-                          onClick={() => handleDeleteException(ex)}
-                          aria-label="Remove exception"
-                          className="text-muted-foreground hover:text-destructive shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    );
-                  })}
+                <div className="max-h-60 overflow-auto border border-border rounded-xl">
+                  <Table className="min-w-[420px]">
+                    <TableHeader className="bg-muted/80 sticky top-0">
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>Doctor</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Override</TableHead>
+                        <TableHead className="text-right">Remove</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {exceptions.map((ex) => {
+                        const docName =
+                          doctors.find((d) => d.id === ex.doctorClinicId)?.doctorName || 'Doctor';
+                        return (
+                          <TableRow key={ex.id}>
+                            <TableCell className="font-medium text-foreground">{docName}</TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              {formatDateLabel(ex.date)}
+                            </TableCell>
+                            <TableCell className="font-mono text-[11px] text-muted-foreground">
+                              {ex.type === 'leave'
+                                ? 'Day Off / Leave'
+                                : `${format12h(ex.startTime || '10:00')}–${format12h(ex.endTime || '13:00')}`}
+                              {ex.reason ? ` · ${ex.reason}` : ''}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                disabled={busy}
+                                onClick={() => handleDeleteException(ex)}
+                                aria-label="Remove exception"
+                                className="text-muted-foreground hover:text-destructive"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
                 </div>
               )}
             </div>

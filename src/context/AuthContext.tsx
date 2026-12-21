@@ -1,27 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  PLATFORM_ADMIN_EMAIL,
-  testConnection,
-} from '../lib/firebase';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
+import { camelize } from '../lib/mappers';
 import { makeId } from '../lib/bookingEngine';
 import type {
   Clinic,
@@ -31,6 +11,24 @@ import type {
   Organization,
   UserProfile,
 } from '../types/clinicq';
+
+/** Minimal signed-in user shape, kept compatible with what pages already read. */
+export interface AppUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  emailVerified: boolean;
+}
+
+function toAppUser(u: SupabaseUser): AppUser {
+  const meta = (u.user_metadata || {}) as Record<string, unknown>;
+  return {
+    uid: u.id,
+    email: u.email ?? null,
+    displayName: (meta.full_name as string) || (meta.name as string) || null,
+    emailVerified: Boolean(u.email_confirmed_at),
+  };
+}
 
 export type PortalMode = 'patient' | 'clinic';
 
@@ -48,6 +46,7 @@ export interface OrgSignupDraft {
 
 const PORTAL_STORAGE_KEY = 'clinicq_portal_mode';
 const ORG_DRAFT_STORAGE_KEY = 'clinicq_org_signup_draft';
+const PENDING_PROFILE_KEY = 'clinicq_pending_profile';
 
 function readStoredPortalMode(): PortalMode | null {
   try {
@@ -83,7 +82,7 @@ export function consumeOrgSignupDraft(): OrgSignupDraft | null {
 }
 
 interface AuthContextValue {
-  user: User | null;
+  user: AppUser | null;
   authReady: boolean;
   profile: UserProfile | null;
   familyMembers: FamilyMember[];
@@ -102,8 +101,21 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+type PendingProfile = { fullName?: string; phone?: string; city?: string };
+
+function takePendingProfile(): PendingProfile | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_PROFILE_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(PENDING_PROFILE_KEY);
+    return JSON.parse(raw) as PendingProfile;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AppUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
@@ -113,6 +125,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [orgClinics, setOrgClinics] = useState<Clinic[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [portalMode, setPortalModeState] = useState<PortalMode | null>(readStoredPortalMode);
+  const loadSeq = useRef(0);
 
   const setPortalMode = useCallback((mode: PortalMode | null) => {
     setPortalModeState(mode);
@@ -127,230 +140,213 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Session bootstrap + changes. Do NOT await Supabase calls inside this callback (can deadlock);
+  // data loading happens in a separate effect keyed on the user id.
   useEffect(() => {
-    testConnection();
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u);
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setUser(data.session?.user ? toAppUser(data.session.user) : null);
       setAuthReady(true);
     });
-    return unsub;
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setUser((prev) => {
+        const next = session?.user ? toAppUser(session.user) : null;
+        // keep identity stable on token refresh so effects keyed on it do not re-run
+        return prev && next && prev.uid === next.uid && prev.email === next.email ? prev : next;
+      });
+      setAuthReady(true);
+    });
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
-  const loadUserWorkspace = useCallback(
-    async (
-      currentUser: User,
-      overrides?: { fullName?: string; phone?: string; city?: string }
-    ): Promise<{ hasOrg: boolean }> => {
-      setLoadingData(true);
-      try {
-        const uid = currentUser.uid;
-        const userRef = doc(db, 'users', uid);
-        let userSnap = await getDoc(userRef);
+  const loadUserWorkspace = useCallback(async (currentUser: AppUser): Promise<{ hasOrg: boolean }> => {
+    const seq = ++loadSeq.current;
+    setLoadingData(true);
+    try {
+      const uid = currentUser.uid;
 
-        const cleanName = overrides?.fullName?.trim().slice(0, 120);
-        const cleanPhone = overrides?.phone?.trim().slice(0, 20);
-        const cleanCity = overrides?.city?.trim().slice(0, 80);
+      // Link any staff invites sent to this email before the account existed.
+      await supabase.rpc('claim_memberships');
 
-        if (!userSnap.exists()) {
-          const displayName =
-            cleanName || currentUser.displayName || currentUser.email?.split('@')[0] || 'Patient User';
-          await setDoc(userRef, {
-            uid,
-            email: currentUser.email || '',
-            fullName: displayName.slice(0, 120),
-            phone: cleanPhone || '',
-            city: cleanCity || 'Kochi',
-            gender: '',
-            dob: '',
-            isPlatformAdmin: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+      // Profile row is created by a database trigger on sign-up.
+      let { data: profRow, error: profErr } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', uid)
+        .maybeSingle();
+      if (profErr) throw profErr;
 
-          const selfMemberId = makeId('fam');
-          await setDoc(doc(db, 'users', uid, 'family_members', selfMemberId), {
-            ownerUserId: uid,
-            name: displayName.slice(0, 120),
-            phone: cleanPhone || '',
-            gender: 'other',
-            dob: '',
-            relation: 'self',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-
-          userSnap = await getDoc(userRef);
-        } else if (cleanName || cleanPhone || cleanCity) {
-          const existing = userSnap.data();
-          await updateDoc(userRef, {
-            fullName: cleanName || existing.fullName || 'Patient User',
-            phone: cleanPhone || existing.phone || '',
-            city: cleanCity || existing.city || 'Kochi',
-            updatedAt: serverTimestamp(),
-          });
-          userSnap = await getDoc(userRef);
+      // Details typed on the sign-up form before the Google redirect.
+      const pending = takePendingProfile();
+      if (profRow && pending) {
+        const patch: Record<string, string> = {};
+        if (pending.fullName?.trim()) patch.full_name = pending.fullName.trim().slice(0, 120);
+        if (pending.phone?.trim()) patch.phone = pending.phone.trim().slice(0, 20);
+        if (pending.city?.trim()) patch.city = pending.city.trim().slice(0, 80);
+        if (Object.keys(patch).length > 0) {
+          const { data: updated, error } = await supabase
+            .from('profiles')
+            .update(patch)
+            .eq('id', uid)
+            .select('*')
+            .single();
+          if (error) throw error;
+          profRow = updated;
         }
-
-        const loadedProfile = userSnap.exists()
-          ? ({ id: userSnap.id, ...userSnap.data() } as UserProfile)
-          : null;
-        setProfile(loadedProfile);
-
-        // Family members & consents
-        const [famSnap, consentSnap] = await Promise.all([
-          getDocs(query(collection(db, 'users', uid, 'family_members'), limit(20))),
-          getDocs(query(collection(db, 'users', uid, 'consents'), limit(10))),
-        ]);
-        setFamilyMembers(famSnap.docs.map((d) => ({ id: d.id, ...d.data() } as FamilyMember)));
-        setConsents(consentSnap.docs.map((d) => ({ id: d.id, ...d.data() } as ConsentRecord)));
-
-        // Claim pending email-invited memberships if any
-        if (currentUser.email) {
-          const emailMemSnap = await getDocs(
-            query(
-              collection(db, 'memberships'),
-              where('email', '==', currentUser.email),
-              limit(20)
-            )
-          );
-          const batch = writeBatch(db);
-          let claimed = 0;
-          for (const mDoc of emailMemSnap.docs) {
-            const data = mDoc.data() as MembershipIndex;
-            if (!data.userId && data.isActive) {
-              batch.update(mDoc.ref, { userId: uid, updatedAt: serverTimestamp() });
-              batch.set(doc(db, 'organizations', data.orgId, 'members', uid), {
-                orgId: data.orgId,
-                userId: uid,
-                email: data.email,
-                fullName: loadedProfile?.fullName || currentUser.displayName || data.email,
-                role: data.role,
-                clinicIds: [],
-                isActive: data.isActive,
-                inviteId: mDoc.id,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-              claimed++;
-            }
-          }
-          if (claimed > 0) {
-            await batch.commit();
-          }
-        }
-
-        // Load active memberships by userId
-        const memSnap = await getDocs(
-          query(collection(db, 'memberships'), where('userId', '==', uid), limit(20))
-        );
-        const activeMemberships = memSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as MembershipIndex))
-          .filter((m) => m.isActive);
-        setMemberships(activeMemberships);
-
-        if (activeMemberships.length > 0) {
-          const orgIds = Array.from(new Set(activeMemberships.map((m) => m.orgId))).slice(0, 10);
-
-          // Ensure user_workspaces/{uid} is populated before running org-scoped list queries
-          const wsRef = doc(db, 'user_workspaces', uid);
-          const wsSnap = await getDoc(wsRef);
-          let wsOrgIds: string[] =
-            wsSnap.exists() && Array.isArray(wsSnap.data().orgIds)
-              ? [...(wsSnap.data().orgIds as string[])]
-              : [];
-
-          for (const oid of orgIds) {
-            if (!wsOrgIds.includes(oid)) {
-              const memberSnap = await getDoc(doc(db, 'organizations', oid, 'members', uid));
-              if (memberSnap.exists() && memberSnap.data().isActive === true) {
-                const nextOrgIds = [...wsOrgIds, oid];
-                if (!wsSnap.exists() && wsOrgIds.length === 0) {
-                  await setDoc(wsRef, {
-                    userId: uid,
-                    orgIds: nextOrgIds,
-                    lastOrgId: oid,
-                    updatedAt: serverTimestamp(),
-                  });
-                } else {
-                  await updateDoc(wsRef, {
-                    orgIds: nextOrgIds,
-                    lastOrgId: oid,
-                    updatedAt: serverTimestamp(),
-                  });
-                }
-                wsOrgIds = nextOrgIds;
-              }
-            }
-          }
-
-          const orgDocs = await Promise.all(orgIds.map((oid) => getDoc(doc(db, 'organizations', oid))));
-          const loadedOrgs = orgDocs
-            .filter((d) => d.exists())
-            .map((d) => ({ id: d.id, ...d.data() } as Organization));
-          setOrganizations(loadedOrgs);
-
-          const clinicArrays = await Promise.all(
-            orgIds.map((oid) =>
-              getDocs(query(collection(db, 'clinics'), where('orgId', '==', oid), limit(20)))
-            )
-          );
-          const clinicsList = clinicArrays.flatMap((snap) =>
-            snap.docs.map((d) => ({ id: d.id, ...d.data() } as Clinic))
-          );
-          setOrgClinics(clinicsList);
-
-          return { hasOrg: loadedOrgs.length > 0 };
-        } else {
-          setOrganizations([]);
-          setOrgClinics([]);
-          return { hasOrg: false };
-        }
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-          handleFirestoreError(error, OperationType.GET, `users/${currentUser.uid}`);
-        }
-        console.error('Error loading user workspace:', error);
-        return { hasOrg: false };
-      } finally {
-        setLoadingData(false);
       }
-    },
-    []
-  );
+      if (seq !== loadSeq.current) return { hasOrg: false };
+      const loadedProfile = profRow
+        ? ({ ...camelize<UserProfile>(profRow), uid } as UserProfile)
+        : null;
+      setProfile(loadedProfile);
 
+      // Family members & consents
+      const [famRes, consentRes] = await Promise.all([
+        supabase.from('family_members').select('*').eq('owner_user_id', uid).limit(20),
+        supabase.from('consents').select('*').eq('user_id', uid).limit(10),
+      ]);
+      if (famRes.error) throw famRes.error;
+      if (consentRes.error) throw consentRes.error;
+      let family = camelize<FamilyMember[]>(famRes.data ?? []);
+      if (family.length === 0 && loadedProfile) {
+        const selfId = makeId('fam');
+        const { data: created, error } = await supabase
+          .from('family_members')
+          .insert({
+            id: selfId,
+            owner_user_id: uid,
+            name: loadedProfile.fullName || currentUser.displayName || 'Patient User',
+            phone: loadedProfile.phone || null,
+            gender: 'other',
+            relation: 'self',
+          })
+          .select('*')
+          .single();
+        if (!error && created) family = [camelize<FamilyMember>(created)];
+      }
+      setFamilyMembers(family);
+      setConsents(camelize<ConsentRecord[]>(consentRes.data ?? []));
+
+      // Active memberships (with org name)
+      const { data: memRows, error: memErr } = await supabase
+        .from('org_members')
+        .select('*, organizations(name)')
+        .eq('user_id', uid)
+        .eq('is_active', true)
+        .limit(20);
+      if (memErr) throw memErr;
+      const activeMemberships: MembershipIndex[] = (memRows ?? []).map((r: any) => ({
+        id: r.id,
+        orgId: r.org_id,
+        orgName: r.organizations?.name ?? '',
+        userId: r.user_id ?? undefined,
+        email: r.email,
+        role: r.role,
+        isActive: r.is_active,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+      if (seq !== loadSeq.current) return { hasOrg: false };
+      setMemberships(activeMemberships);
+
+      if (activeMemberships.length === 0) {
+        setOrganizations([]);
+        setOrgClinics([]);
+        return { hasOrg: false };
+      }
+
+      const orgIds = Array.from(new Set(activeMemberships.map((m) => m.orgId))).slice(0, 10);
+      const [orgRes, clinicRes] = await Promise.all([
+        supabase.from('organizations').select('*').in('id', orgIds),
+        supabase.from('clinics').select('*').in('org_id', orgIds).limit(100),
+      ]);
+      if (orgRes.error) throw orgRes.error;
+      if (clinicRes.error) throw clinicRes.error;
+      if (seq !== loadSeq.current) return { hasOrg: false };
+      const loadedOrgs = camelize<Organization[]>(orgRes.data ?? []);
+      setOrganizations(loadedOrgs);
+      setOrgClinics(camelize<Clinic[]>(clinicRes.data ?? []));
+      return { hasOrg: loadedOrgs.length > 0 };
+    } catch (error) {
+      console.error('Error loading user workspace:', error);
+      return { hasOrg: false };
+    } finally {
+      if (seq === loadSeq.current) setLoadingData(false);
+    }
+  }, []);
+
+  const userId = user?.uid ?? null;
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
+      loadSeq.current++;
       setProfile(null);
       setFamilyMembers([]);
       setConsents([]);
       setMemberships([]);
       setOrganizations([]);
       setOrgClinics([]);
+      setLoadingData(false);
       return;
     }
     loadUserWorkspace(user);
-  }, [authReady, user, loadUserWorkspace]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, userId, loadUserWorkspace]);
 
   const signInWithGoogle = useCallback(
     async (options?: SignInOptions): Promise<{ hasOrg: boolean }> => {
       if (options?.portalMode) {
         setPortalMode(options.portalMode);
       }
-      const cred = await signInWithPopup(auth, googleProvider);
-      return loadUserWorkspace(cred.user, {
-        fullName: options?.fullName,
-        phone: options?.phone,
-        city: options?.city,
+      try {
+        const pending: PendingProfile = {
+          fullName: options?.fullName,
+          phone: options?.phone,
+          city: options?.city,
+        };
+        if (pending.fullName || pending.phone || pending.city) {
+          sessionStorage.setItem(PENDING_PROFILE_KEY, JSON.stringify(pending));
+        } else {
+          sessionStorage.removeItem(PENDING_PROFILE_KEY);
+        }
+      } catch {
+        // ignore storage failures
+      }
+
+      // Preserve ?redirect= so the sign-in page can send the user on after Google returns.
+      const here = new URL(window.location.href);
+      const back = new URL('/signin', window.location.origin);
+      const redirect = here.searchParams.get('redirect');
+      if (redirect) back.searchParams.set('redirect', redirect);
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: back.toString() },
       });
+      if (error) throw error;
+      // The browser is navigating to Google; never resolve so callers do not navigate early.
+      return new Promise<{ hasOrg: boolean }>(() => {});
     },
-    [loadUserWorkspace, setPortalMode]
+    [setPortalMode]
   );
 
   const logout = useCallback(async () => {
     setPortalMode(null);
     saveOrgSignupDraft(null);
-    await signOut(auth);
+    try {
+      sessionStorage.removeItem(PENDING_PROFILE_KEY);
+    } catch {
+      // ignore
+    }
+    const { error } = await supabase.auth.signOut();
+    if (error) console.error('Sign out failed:', error);
+    // Clear local state even if the network call failed
+    setUser(null);
   }, [setPortalMode]);
 
   const refreshUserData = useCallback(async () => {
@@ -359,9 +355,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, loadUserWorkspace]);
 
-  const isPlatformAdmin =
-    Boolean(profile?.isPlatformAdmin) ||
-    Boolean(user?.email && user.email === PLATFORM_ADMIN_EMAIL && user.emailVerified);
+  const isPlatformAdmin = Boolean(profile?.isPlatformAdmin);
 
   return (
     <AuthContext.Provider

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { FileText } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
+import { mapInvoice } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTimeIST, formatINR } from '../lib/bookingEngine';
 import { InvoiceModal } from '../components/InvoiceModal';
@@ -30,16 +30,18 @@ export function PatientInvoicesPage() {
     async function load() {
       setLoading(true);
       try {
-        const snap = await getDocs(
-          query(collection(db, 'invoices'), where('patientUserId', '==', user!.uid), limit(50))
-        );
+        const { data, error } = await supabase
+          .from('invoices')
+          .select('*')
+          .eq('patient_user_id', user!.uid)
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (error) throw error;
         if (active) {
-          setInvoices(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Invoice)));
+          setInvoices((data ?? []).map((r) => mapInvoice(r)));
         }
       } catch (error) {
-        if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-          handleFirestoreError(error, OperationType.LIST, 'invoices');
-        }
+        console.error('Failed to load invoices:', error);
       } finally {
         if (active) setLoading(false);
       }

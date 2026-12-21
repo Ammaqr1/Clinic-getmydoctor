@@ -1,3 +1,4 @@
+import { Navbar } from './Navbar';
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
@@ -285,6 +286,7 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
       </Sidebar>
 
       <SidebarInset>
+        <Navbar />
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
           <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
             <div className="flex items-start gap-3 min-w-0">

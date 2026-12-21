@@ -89,7 +89,7 @@ export function SidebarProvider({
       <TooltipProvider delayDuration={120}>
         <div
           data-state={open ? 'expanded' : 'collapsed'}
-          className={cn('group/sidebar-wrapper flex min-h-[calc(100vh-4rem)] w-full', className)}
+          className={cn('group/sidebar-wrapper flex min-h-screen w-full', className)}
         >
           {children}
         </div>
@@ -129,7 +129,7 @@ export function Sidebar({
     <aside
       data-state={open ? 'expanded' : 'collapsed'}
       className={cn(
-        'hidden lg:flex flex-col shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 ease-out overflow-x-hidden overflow-y-auto z-20',
+        'hidden lg:flex flex-col shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border sticky top-0 h-screen transition-[width] duration-200 ease-out overflow-x-hidden overflow-y-auto z-20',
         open ? 'w-64' : 'w-[68px]',
         className
       )}

@@ -14,6 +14,14 @@ import { ArrowRight, Check } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { callNextTokenTransactional, format12h, todayISTDate } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table';
 import type { Appointment, Clinic, DoctorClinic, Organization, Session } from '../../types/clinicq';
 
 function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic | null }) {
@@ -222,28 +230,55 @@ function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic 
               No appointments scheduled for this doctor today.
             </div>
           ) : (
-            docQueue.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => setSelectedApptId(a.id)}
-                className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                  activeAppt?.id === a.id ? 'bg-secondary/70' : 'hover:bg-muted/50'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono tabular-nums text-xs font-semibold text-foreground">
-                    Token #{a.tokenNo}
-                    {a.slotTime ? ` · ${format12h(a.slotTime)}` : ''}
-                  </span>
-                  <span className="text-xs font-semibold text-primary uppercase">
-                    {a.status.replace('_', ' ')}
-                  </span>
-                </div>
-                <p className="text-sm font-semibold text-foreground mt-1">{a.patientName}</p>
-                {a.reason && <p className="text-xs text-muted-foreground mt-0.5">{a.reason}</p>}
-              </button>
-            ))
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader className="bg-muted/80">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Token</TableHead>
+                    <TableHead>Patient</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {docQueue.map((a) => (
+                    <TableRow
+                      key={a.id}
+                      tabIndex={0}
+                      role="button"
+                      aria-selected={activeAppt?.id === a.id}
+                      onClick={() => setSelectedApptId(a.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedApptId(a.id);
+                        }
+                      }}
+                      className={`cursor-pointer ${
+                        activeAppt?.id === a.id ? 'bg-secondary/70 hover:bg-secondary/70' : ''
+                      }`}
+                    >
+                      <TableCell className="font-mono tabular-nums font-semibold text-foreground whitespace-nowrap">
+                        #{a.tokenNo}
+                        {a.slotTime ? (
+                          <span className="block text-[11px] font-normal text-muted-foreground">
+                            {format12h(a.slotTime)}
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        <p className="font-semibold text-foreground">{a.patientName}</p>
+                        {a.reason && (
+                          <p className="text-[11px] text-muted-foreground mt-0.5">{a.reason}</p>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs font-semibold text-primary uppercase whitespace-nowrap">
+                        {a.status.replace('_', ' ')}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </div>
 

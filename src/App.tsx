@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -69,6 +69,12 @@ function HomeRoute() {
 function AppShell() {
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
+  // Workspace pages render the navbar inside their own layout so the sidebar can run full height.
+  const { pathname } = useLocation();
+  // (/clinics, the directory, draws its own navbar because it has a signed-out and a sidebar variant)
+  const navInsideLayout =
+    pathname === '/clinics' || pathname === '/clinic' || pathname.startsWith('/clinic/') || pathname.startsWith('/app');
+
   useEffect(() => {
     const handleQuota = () => setMapsQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handleQuota);
@@ -93,7 +99,7 @@ function AppShell() {
           </span>
         </div>
       )}
-      <Navbar />
+      {!navInsideLayout && <Navbar />}
       <div className="flex-1">
         <Routes>
           <Route path="/" element={<HomeRoute />} />
