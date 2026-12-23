@@ -73,7 +73,7 @@ function AppShell() {
   const { pathname } = useLocation();
   // (/clinics, the directory, draws its own navbar because it has a signed-out and a sidebar variant)
   const navInsideLayout =
-    pathname === '/clinics' || pathname === '/clinic' || pathname.startsWith('/clinic/') || pathname.startsWith('/app');
+    pathname === '/' || pathname === '/clinics' || pathname === '/clinic' || pathname.startsWith('/clinic/') || pathname.startsWith('/app');
 
   useEffect(() => {
     const handleQuota = () => setMapsQuotaExceeded(true);
