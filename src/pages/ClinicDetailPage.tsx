@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
 import { DoctorAvatar } from '../components/DoctorAvatar';
 import { PatientPicker } from '../components/PatientPicker';
+import { ClinicReviewsSection } from '../components/ClinicReviewsSection';
 import {
   bookAppointmentTransactional,
   computeEstimatedTime,
@@ -962,6 +963,9 @@ export function ClinicDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Patient Reviews + Live Google Reviews */}
+      <ClinicReviewsSection clinic={clinic} />
     </div>
   );
 }

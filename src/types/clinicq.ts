@@ -117,6 +117,19 @@ export interface Clinic {
   updatedAt?: unknown;
 }
 
+export interface ClinicReview {
+  id: string;
+  clinicId: string;
+  userId: string;
+  authorName: string;
+  rating: number;
+  title?: string;
+  comment: string;
+  isVerifiedVisit: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface WeeklyScheduleSlot {
   weekday: number; // 0 = Sun ... 6 = Sat
   startTime: string; // "10:00"
