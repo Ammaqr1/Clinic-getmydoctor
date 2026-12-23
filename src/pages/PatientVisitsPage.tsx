@@ -12,6 +12,8 @@ import {
   formatDateLabel,
   rescheduleAppointmentTransactional,
   cancelAppointmentTransactional,
+  nowISTMinutes,
+  parseTimeToMinutes,
   todayISTDate,
 } from '../lib/bookingEngine';
 import { InvoiceModal } from '../components/InvoiceModal';
@@ -37,8 +39,10 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import type { Appointment, Invoice, Session } from '../types/clinicq';
 
-function statusMeta(status: Appointment['status']) {
+function statusMeta(status: Appointment['status'] | 'missed') {
   switch (status) {
+    case 'missed':
+      return { label: 'Missed', color: 'text-muted-foreground' };
     case 'completed':
       return { label: 'Completed', color: 'text-success' };
     case 'in_consultation':
@@ -70,6 +74,13 @@ export function PatientVisitsPage() {
 
   const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
   const [activeSummary, setActiveSummary] = useState<Appointment | null>(null);
+
+  // Re-evaluate every minute so a visit moves to "Past" as soon as its time is over.
+  const [nowMin, setNowMin] = useState(nowISTMinutes());
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMin(nowISTMinutes()), 60000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const loadVisits = async (uid: string) => {
     setLoading(true);
@@ -190,11 +201,23 @@ export function PatientVisitsPage() {
     }
   };
 
-  const upcomingList = appointments.filter((a) =>
-    ['booked', 'checked_in', 'in_consultation'].includes(a.status)
+  // A booked / checked-in visit whose day, or whose session, is over was never attended.
+  const isExpired = (a: Appointment) => {
+    if (!['booked', 'checked_in'].includes(a.status)) return false;
+    const today = todayISTDate();
+    if (a.date < today) return true;
+    if (a.date > today) return false;
+    const sess = sessionsMap[a.sessionId];
+    const endTime = sess?.endTime || a.slotTime;
+    return endTime ? parseTimeToMinutes(endTime) <= nowMin : false;
+  };
+  const displayStatus = (a: Appointment) => (isExpired(a) ? 'missed' : a.status);
+
+  const upcomingList = appointments.filter(
+    (a) => ['booked', 'checked_in', 'in_consultation'].includes(a.status) && !isExpired(a)
   );
-  const pastList = appointments.filter((a) =>
-    ['completed', 'no_show', 'cancelled'].includes(a.status)
+  const pastList = appointments.filter(
+    (a) => ['completed', 'no_show', 'cancelled'].includes(a.status) || isExpired(a)
   );
   const selectedRescheduleSess = altSessions.find((s) => s.id === newSessionId) || null;
 
@@ -403,10 +426,10 @@ export function PatientVisitsPage() {
         ) : pastList.length === 0 ? (
           <Card className="p-10 text-center space-y-2">
             <p className="font-display text-base font-semibold text-foreground">
-              No past or cancelled visits yet
+              No past, missed or cancelled visits yet
             </p>
             <p className="text-xs text-muted-foreground">
-              Completed and cancelled appointments will appear here in a summary table.
+              Completed, cancelled and missed appointments will appear here in a summary table.
             </p>
           </Card>
         ) : (
@@ -433,7 +456,7 @@ export function PatientVisitsPage() {
                         : appt.startTime
                           ? `${format12h(appt.startTime)} IST`
                           : '—';
-                    const st = statusMeta(appt.status);
+                    const st = statusMeta(displayStatus(appt));
 
                     return (
                       <TableRow key={appt.id}>

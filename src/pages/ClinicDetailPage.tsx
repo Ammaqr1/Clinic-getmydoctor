@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Clock, ExternalLink, MapPin, Phone } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, ExternalLink, MapPin, Phone } from 'lucide-react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
 import { DoctorAvatar } from '../components/DoctorAvatar';
+import { PatientPicker } from '../components/PatientPicker';
 import {
   bookAppointmentTransactional,
   computeEstimatedTime,
   computeSlotsForSession,
+  nowISTMinutes,
+  parseTimeToMinutes,
   format12h,
   formatDateLabel,
   formatINR,
@@ -24,7 +27,7 @@ import {
   GMP_ATTRIBUTION_IDS,
   hasGoogleMapsKey,
 } from '../lib/mapsUtils';
-import type { Clinic, DoctorClinic, Session } from '../types/clinicq';
+import type { Clinic, DoctorClinic, FamilyMember, Session } from '../types/clinicq';
 
 async function fetchOpenSessions(clinicId: string): Promise<Session[]> {
   const { data, error } = await supabase
@@ -38,6 +41,40 @@ async function fetchOpenSessions(clinicId: string): Promise<Session[]> {
     .limit(200);
   if (error) throw error;
   return camelize<Session[]>(data ?? []);
+}
+
+interface MyBooking {
+  id: string;
+  sessionId: string;
+  doctorClinicId: string;
+  date: string;
+  tokenNo: number;
+  slotTime?: string;
+  patientName: string;
+  status: string;
+}
+
+async function fetchMyBookings(clinicId: string, uid: string): Promise<MyBooking[]> {
+  const { data, error } = await supabase
+    .from('appointments')
+    .select('id, session_id, doctor_clinic_id, date, token_no, slot_time, patient_name, status')
+    .eq('clinic_id', clinicId)
+    .eq('patient_user_id', uid)
+    .in('status', ['booked', 'checked_in', 'in_consultation'])
+    .gte('date', todayISTDate())
+    .order('date')
+    .order('token_no');
+  if (error) throw error;
+  return (data ?? []).map((r) => ({
+    id: r.id,
+    sessionId: r.session_id,
+    doctorClinicId: r.doctor_clinic_id,
+    date: r.date,
+    tokenNo: r.token_no,
+    slotTime: r.slot_time ?? undefined,
+    patientName: r.patient_name,
+    status: r.status,
+  }));
 }
 
 export function ClinicDetailPage() {
@@ -56,6 +93,8 @@ export function ClinicDetailPage() {
   const [selectedSlot, setSelectedSlot] = useState<string>('');
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [patientPhone, setPatientPhone] = useState<string>('');
+  // True only when the visitor typed the number themselves (not the pre-filled fallback).
+  const [phoneTyped, setPhoneTyped] = useState(false);
   const [reason, setReason] = useState<string>('');
   const [dpdpConsent, setDpdpConsent] = useState<boolean>(false);
 
@@ -70,17 +109,46 @@ export function ClinicDetailPage() {
     eta: string;
   } | null>(null);
 
+  // Clock tick so slots that pass while the page is open disappear on their own.
+  const [nowMin, setNowMin] = useState(nowISTMinutes());
   useEffect(() => {
-    if (familyMembers.length > 0 && !selectedMemberId) {
-      setSelectedMemberId(familyMembers[0].id);
+    const t = window.setInterval(() => setNowMin(nowISTMinutes()), 30000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // The signed-in user's active bookings at this clinic.
+  const [myAppts, setMyAppts] = useState<MyBooking[]>([]);
+  const [showForm, setShowForm] = useState(false);
+
+  // Default to "you" (the account holder), otherwise the first saved person.
+  useEffect(() => {
+    if (familyMembers.length > 0 && !familyMembers.some((m) => m.id === selectedMemberId)) {
+      const self = familyMembers.find((m) => m.relation === 'self') || familyMembers[0];
+      setSelectedMemberId(self.id);
+      setPatientPhone(self.phone || profile?.phone || '');
+      setPhoneTyped(false);
     }
-    if (profile?.phone && !patientPhone) {
-      setPatientPhone(profile.phone);
-    }
+  }, [familyMembers, selectedMemberId, profile?.phone]);
+
+  useEffect(() => {
     if (consents.some((c) => c.type === 'data_processing' && c.granted)) {
       setDpdpConsent(true);
     }
-  }, [familyMembers, profile, consents, selectedMemberId, patientPhone]);
+  }, [consents]);
+
+  // Switching person also switches the contact number to theirs (falling back to the account's).
+  const handleSelectMember = (m: FamilyMember) => {
+    setSelectedMemberId(m.id);
+    setPatientPhone(m.phone || profile?.phone || '');
+    setPhoneTyped(false);
+  };
+
+  const PHONE_RE = /^\+?\d{10,13}$/;
+  const selectedMember = familyMembers.find((m) => m.id === selectedMemberId) || null;
+  const typedPhone = patientPhone.replace(/[\s-]/g, '');
+  // A number typed at booking is saved to the person's profile when they have none yet.
+  const willSavePhone =
+    phoneTyped && PHONE_RE.test(typedPhone) && Boolean(selectedMember) && !selectedMember?.phone;
 
   useEffect(() => {
     let active = true;
@@ -135,6 +203,27 @@ export function ClinicDetailPage() {
     };
   }, [slug, user?.uid, isPlatformAdmin]);
 
+  useEffect(() => {
+    if (!clinic || !user) {
+      setMyAppts([]);
+      return;
+    }
+    fetchMyBookings(clinic.id, user.uid).then(setMyAppts).catch((e) => console.error(e));
+  }, [clinic?.id, user?.uid]);
+
+  // Sessions that already ended today are not offered any more.
+  const liveSessions = useMemo(() => {
+    const today = todayISTDate();
+    return sessions.filter(
+      (s) => s.date > today || (s.date === today && parseTimeToMinutes(s.endTime) > nowMin)
+    );
+  }, [sessions, nowMin]);
+
+  const myDoctorBookings = useMemo(
+    () => myAppts.filter((a) => a.doctorClinicId === selectedDoctorId),
+    [myAppts, selectedDoctorId]
+  );
+
   const selectedDoctor = useMemo(
     () => doctors.find((d) => d.id === selectedDoctorId) || null,
     [doctors, selectedDoctorId]
@@ -142,7 +231,7 @@ export function ClinicDetailPage() {
 
   const doctorDates = useMemo(() => {
     const dates = new Set(
-      sessions.filter((s) => s.doctorClinicId === selectedDoctorId).map((s) => s.date)
+      liveSessions.filter((s) => s.doctorClinicId === selectedDoctorId).map((s) => s.date)
     );
     return Array.from(dates).sort();
   }, [sessions, selectedDoctorId]);
@@ -155,10 +244,10 @@ export function ClinicDetailPage() {
 
   const daySessions = useMemo(
     () =>
-      sessions.filter(
+      liveSessions.filter(
         (s) => s.doctorClinicId === selectedDoctorId && s.date === selectedDate
       ),
-    [sessions, selectedDoctorId, selectedDate]
+    [liveSessions, selectedDoctorId, selectedDate]
   );
 
   useEffect(() => {
@@ -178,8 +267,29 @@ export function ClinicDetailPage() {
 
   const allSlots = useMemo(() => {
     if (!activeSession || activeSession.mode !== 'slot') return [];
-    return computeSlotsForSession(activeSession);
-  }, [activeSession]);
+    const all = computeSlotsForSession(activeSession);
+    if (activeSession.date !== todayISTDate()) return all;
+    // Today: hide slots that have started or fall inside the clinic's booking cut-off.
+    const cutoff = clinic?.cutoffMinutes ?? 0;
+    return all.filter((slot) => parseTimeToMinutes(slot) > nowMin + cutoff);
+  }, [activeSession, nowMin, clinic?.cutoffMinutes]);
+
+  // Drop a chosen slot if it expires while the page is open.
+  useEffect(() => {
+    if (selectedSlot && activeSession?.mode === 'slot' && !allSlots.includes(selectedSlot)) {
+      setSelectedSlot('');
+    }
+  }, [allSlots, selectedSlot, activeSession?.mode]);
+
+  // Go back to wherever the visitor came from (keeps the directory's filters and scroll);
+  // if they landed here directly from a link, fall back to the clinics directory.
+  const handleBack = () => {
+    if (window.history.state && typeof window.history.state.idx === 'number' && window.history.state.idx > 0) {
+      navigate(-1);
+    } else {
+      navigate('/clinics');
+    }
+  };
 
   const handleConfirmBooking = async () => {
     setBookingError('');
@@ -200,7 +310,10 @@ export function ClinicDetailPage() {
       return;
     }
 
-    const member = familyMembers.find((m) => m.id === selectedMemberId) || familyMembers[0];
+    const member =
+      familyMembers.find((m) => m.id === selectedMemberId) ||
+      familyMembers.find((m) => m.relation === 'self') ||
+      familyMembers[0];
     const patientName = member?.name || profile?.fullName || user.displayName || 'Patient';
 
     setBookingBusy(true);
@@ -226,6 +339,8 @@ export function ClinicDetailPage() {
         patientProfileId: member?.id || '',
         patientName,
         patientPhone: patientPhone || member?.phone || profile?.phone || '',
+        patientEmail:
+          (member?.relation === 'self' ? profile?.email : member?.email) || undefined,
         patientRelation: member?.relation || 'self',
         channel: 'web',
         slotTime: activeSession.mode === 'slot' ? selectedSlot : undefined,
@@ -246,7 +361,32 @@ export function ClinicDetailPage() {
       });
       toast.success(`Booking confirmed! Token #${res.tokenNo} with ${selectedDoctor.doctorName}.`);
 
+      // Remember the number for next time. Best-effort: the booking itself already succeeded.
+      if (willSavePhone && member) {
+        try {
+          const { error: phoneErr } = await supabase
+            .from('family_members')
+            .update({ phone: typedPhone })
+            .eq('id', member.id);
+          if (phoneErr) throw phoneErr;
+          if (member.relation === 'self' && !profile?.phone) {
+            const { error: profErr } = await supabase
+              .from('profiles')
+              .update({ phone: typedPhone })
+              .eq('id', user.uid);
+            if (profErr) throw profErr;
+          }
+          await refreshUserData();
+          setPhoneTyped(false);
+          toast.success(`Saved ${typedPhone} to ${member.name}'s profile.`);
+        } catch (phoneSaveErr) {
+          console.error('Could not save phone to profile:', phoneSaveErr);
+        }
+      }
+
       setSessions(await fetchOpenSessions(clinic!.id));
+      setMyAppts(await fetchMyBookings(clinic!.id, user.uid));
+      setShowForm(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to confirm booking.';
       setBookingError(msg);
@@ -283,6 +423,15 @@ export function ClinicDetailPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-10">
+      <button
+        type="button"
+        onClick={handleBack}
+        className="inline-flex items-center gap-1.5 -ml-2 -mb-5 px-2 py-1.5 text-sm font-medium text-muted-foreground rounded-lg hover:text-foreground hover:bg-muted transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+      >
+        <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+        Back to clinics
+      </button>
+
       {/* Clinic Hero Card */}
       <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-soft grid grid-cols-1 lg:grid-cols-12 items-stretch">
         <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-muted">
@@ -417,6 +566,7 @@ export function ClinicDetailPage() {
                   onClick={() => {
                     setSelectedDoctorId(docItem.id);
                     setConfirmedResult(null);
+                    setShowForm(false);
                   }}
                   className={`w-full text-left bg-card border rounded-2xl p-5 transition-all cursor-pointer shadow-soft ${
                     selected
@@ -523,15 +673,69 @@ export function ClinicDetailPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmedResult(null)}
+                  onClick={() => {
+                    setConfirmedResult(null);
+                    setShowForm(true);
+                  }}
                   className="px-3 py-2 text-xs font-medium text-ink-foreground border border-white/20 rounded-xl hover:bg-white/10 cursor-pointer"
                 >
-                  Book Another
+                  Book for someone else
+                </button>
+              </div>
+            </div>
+          ) : myDoctorBookings.length > 0 && !showForm ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <CheckCircle2 className="w-5 h-5 text-success" />
+                You already have {myDoctorBookings.length === 1 ? 'a booking' : 'bookings'} with{' '}
+                {selectedDoctor?.doctorName}
+              </div>
+              {myDoctorBookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="bg-secondary/60 border border-border rounded-xl p-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground truncate">{b.patientName}</p>
+                    <p className="text-xs text-muted-foreground font-mono tabular-nums mt-0.5">
+                      {formatDateLabel(b.date)}
+                      {b.slotTime ? ` · ${format12h(b.slotTime)}` : ''}
+                    </p>
+                  </div>
+                  <span className="shrink-0 px-2.5 py-1 text-xs font-bold font-mono tabular-nums bg-token text-token-foreground rounded-lg">
+                    Token #{b.tokenNo}
+                  </span>
+                </div>
+              ))}
+              <p className="text-xs text-muted-foreground">
+                Need to see {selectedDoctor?.doctorName} for a family member or friend too?
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowForm(true)}
+                  className="px-4 py-2 text-xs font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 cursor-pointer"
+                >
+                  Book for someone else
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/visits')}
+                  className="px-3 py-2 text-xs font-medium text-foreground border border-border rounded-xl hover:bg-muted cursor-pointer"
+                >
+                  Track Live Queue
                 </button>
               </div>
             </div>
           ) : (
             <>
+              {myDoctorBookings.length > 0 && (
+                <p className="text-xs text-muted-foreground bg-muted/60 border border-border rounded-xl p-2.5">
+                  Already booked with this doctor:{' '}
+                  {myDoctorBookings.map((b) => b.patientName).join(', ')}. Pick a different person
+                  below.
+                </p>
+              )}
               {/* Step 1: Date Selector */}
               <div>
                 <label className="block text-xs font-semibold text-foreground mb-2">
@@ -672,31 +876,19 @@ export function ClinicDetailPage() {
               {/* Step 4: Patient & Consent */}
               {activeSession && (
                 <div className="space-y-3 pt-3 border-t border-border">
-                  {user && familyMembers.length > 0 && (
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold text-foreground">
-                          Patient Profile
-                        </label>
-                        <Link
-                          to="/app/family"
-                          className="text-xs font-medium text-primary hover:underline"
-                        >
-                          Manage family
-                        </Link>
-                      </div>
-                      <select
-                        value={selectedMemberId}
-                        onChange={(e) => setSelectedMemberId(e.target.value)}
-                        className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-                      >
-                        {familyMembers.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.relation})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  {user ? (
+                    <PatientPicker
+                      ownerUserId={user.uid}
+                      members={familyMembers}
+                      selectedId={selectedMemberId}
+                      onSelect={handleSelectMember}
+                      onAdded={refreshUserData}
+                    />
+                  ) : (
+                    <p className="text-xs text-muted-foreground bg-muted/60 border border-border rounded-xl p-3">
+                      You&apos;ll choose who this appointment is for (yourself or a family member)
+                      right after signing in.
+                    </p>
                   )}
 
                   <div>
@@ -706,10 +898,18 @@ export function ClinicDetailPage() {
                     <input
                       type="tel"
                       value={patientPhone}
-                      onChange={(e) => setPatientPhone(e.target.value)}
+                      onChange={(e) => {
+                        setPatientPhone(e.target.value);
+                        setPhoneTyped(true);
+                      }}
                       placeholder="+91 98765 43210"
                       className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
                     />
+                    {willSavePhone && selectedMember && (
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        This number will also be saved to {selectedMember.name}&apos;s profile.
+                      </p>
+                    )}
                   </div>
 
                   <div>

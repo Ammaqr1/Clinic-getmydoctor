@@ -1,16 +1,8 @@
 import { useEffect, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { FileText, IndianRupee } from 'lucide-react';
-import { db } from '../../lib/firebase';
+import { toast } from 'sonner';
+import { supabase } from '../../lib/supabase';
+import { mapInvoice } from '../../lib/mappers';
 import { formatINR } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
 import { InvoiceModal } from '../../components/InvoiceModal';
@@ -29,16 +21,18 @@ function ClinicInvoicesContent({ org, clinic }: { org: Organization; clinic: Cli
   const loadInvoices = async () => {
     setLoading(true);
     try {
-      const q = clinic
-        ? query(
-            collection(db, 'invoices'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            limit(60)
-          )
-        : query(collection(db, 'invoices'), where('orgId', '==', org.id), limit(60));
-      const snap = await getDocs(q);
-      setInvoices(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Invoice)));
+      let q = supabase
+        .from('invoices')
+        .select('*')
+        .eq('org_id', org.id)
+        .order('created_at', { ascending: false })
+        .limit(60);
+      if (clinic) q = q.eq('clinic_id', clinic.id);
+      const { data, error } = await q;
+      if (error) throw error;
+      setInvoices((data ?? []).map((r) => mapInvoice(r)));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to load invoices.');
     } finally {
       setLoading(false);
     }
@@ -52,24 +46,18 @@ function ClinicInvoicesContent({ org, clinic }: { org: Organization; clinic: Cli
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payTarget || payAmount <= 0) return;
-    const newPaid = Math.min(payTarget.total, payTarget.paidAmount + payAmount);
-    const newStatus = newPaid >= payTarget.total ? 'paid' : 'partial';
-    const updatedPayments = [
-      ...payTarget.payments,
-      {
-        amount: payAmount,
-        method: payMethod,
-        reference: payRef.trim(),
-        paidAt: new Date().toISOString(),
-      },
-    ];
-
-    await updateDoc(doc(db, 'invoices', payTarget.id), {
-      paidAmount: newPaid,
-      status: newStatus,
-      payments: updatedPayments,
-      updatedAt: serverTimestamp(),
+    // The database validates the amount, updates the balance/status and appends the payment.
+    const { error } = await supabase.rpc('record_invoice_payment', {
+      p_invoice_id: payTarget.id,
+      p_amount: payAmount,
+      p_method: payMethod,
+      p_reference: payRef.trim() || null,
     });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success('Payment recorded.');
     setPayTarget(null);
     setPayRef('');
     await loadInvoices();

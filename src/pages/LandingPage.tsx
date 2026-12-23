@@ -5,7 +5,6 @@ import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
-import { SAMPLE_CLINIC_CARDS } from '../lib/demoSeed';
 import type { Clinic } from '../types/clinicq';
 
 export function LandingPage() {
@@ -253,7 +252,7 @@ export function LandingPage() {
                 <p className="text-sm text-muted-foreground mt-1">
                   {isPatientSession
                     ? 'Verified clinics will appear here as soon as healthcare providers publish their schedules.'
-                    : 'Sign in as a Clinic & Organization to register a clinic or load sample clinics into the directory.'}
+                    : 'Sign in as a Clinic & Organization to register a clinic in the directory.'}
                 </p>
               </div>
               {isPatientSession ? (
@@ -271,40 +270,6 @@ export function LandingPage() {
                   Open Clinic Setup
                 </Link>
               )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {SAMPLE_CLINIC_CARDS.map((card) => (
-                <div
-                  key={card.slug}
-                  className="bg-card border border-border rounded-2xl overflow-hidden shadow-soft flex flex-col sm:flex-row"
-                >
-                  <div className="sm:w-48 aspect-[4/3] sm:aspect-auto bg-muted shrink-0">
-                    <img
-                      src={getClinicImage(card.imageKey)}
-                      alt={card.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="p-5 flex flex-col justify-between">
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1">
-                        {card.city} · {card.area} · Sample Layout
-                      </p>
-                      <h4 className="font-display text-base font-semibold text-foreground">
-                        {card.name}
-                      </h4>
-                      <p className="text-sm text-muted-foreground mt-1">
-                        {card.specialties.join(' · ')}
-                      </p>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-4 font-mono tabular-nums">
-                      {card.feeRange} · {card.modeLabel}
-                    </p>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         )}

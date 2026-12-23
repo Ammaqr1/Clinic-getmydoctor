@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { seedDemoClinicCatalog } from '../lib/demoSeed';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import {
@@ -240,8 +239,6 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
   } = useAuth();
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [selectedClinicId, setSelectedClinicId] = useState<string>('');
-  const [seedBusy, setSeedBusy] = useState(false);
-  const [seedMessage, setSeedMessage] = useState('');
 
   const activeOrg =
     organizations.find((o) => o.id === selectedOrgId) || organizations[0] || null;
@@ -253,21 +250,6 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
   const activeMembership = activeOrg
     ? memberships.find((m) => m.orgId === activeOrg.id)
     : null;
-
-  const handleSeedDemo = async () => {
-    if (!user) return;
-    setSeedBusy(true);
-    setSeedMessage('');
-    try {
-      const res = await seedDemoClinicCatalog(user, isPlatformAdmin);
-      setSeedMessage(res.message);
-      await refreshUserData();
-    } catch (err) {
-      setSeedMessage(err instanceof Error ? err.message : 'Unable to initialize sample data.');
-    } finally {
-      setSeedBusy(false);
-    }
-  };
 
   if (!authReady) return null;
 
@@ -329,17 +311,9 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {seedMessage && (
-                  <p className="text-xs font-medium text-secondary-foreground bg-secondary border border-border rounded-xl p-3">
-                    {seedMessage}
-                  </p>
-                )}
                 <div className="flex flex-wrap items-center gap-3">
                   <Button asChild>
                     <Link to="/clinic/settings">Create Organization</Link>
-                  </Button>
-                  <Button variant="outline" disabled={seedBusy} onClick={handleSeedDemo}>
-                    {seedBusy ? 'Initializing...' : 'Load Sample Clinic Network'}
                   </Button>
                 </div>
               </CardContent>

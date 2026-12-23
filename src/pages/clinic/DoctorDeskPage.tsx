@@ -1,17 +1,8 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { ArrowRight, Check } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
+import { APPOINTMENT_SELECT, camelize, mapAppointment } from '../../lib/mappers';
 import { callNextTokenTransactional, format12h, todayISTDate } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
 import {
@@ -41,49 +32,38 @@ function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic 
   const loadData = async () => {
     if (!clinic) return;
     try {
-      const [docSnap, sessSnap, apptSnap] = await Promise.all([
-        getDocs(
-          query(
-            collection(db, 'doctor_clinics'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            limit(20)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'sessions'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            where('date', '==', today),
-            limit(30)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'appointments'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            where('date', '==', today),
-            limit(100)
-          )
-        ),
+      const [docRes, sessRes, apptRes] = await Promise.all([
+        supabase
+          .from('doctor_clinics')
+          .select('*')
+          .eq('clinic_id', clinic.id)
+          .order('doctor_name')
+          .limit(50),
+        supabase.from('sessions').select('*').eq('clinic_id', clinic.id).eq('date', today).limit(100),
+        supabase
+          .from('appointments')
+          .select(APPOINTMENT_SELECT)
+          .eq('clinic_id', clinic.id)
+          .eq('date', today)
+          .order('token_no')
+          .limit(300),
       ]);
-      const docsList = docSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DoctorClinic));
+      const firstErr = docRes.error || sessRes.error || apptRes.error;
+      if (firstErr) throw firstErr;
+      const docsList = (docRes.data ?? []).map((r) => camelize<DoctorClinic>(r));
+      const sessList = (sessRes.data ?? [])
+        .map((r) => camelize<Session>(r))
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+      const apptList = (apptRes.data ?? []).map((r) => mapAppointment(r));
+
       setDoctors(docsList);
       if (docsList.length > 0 && !selectedDoctorId) {
         setSelectedDoctorId(docsList[0].id);
       }
-      setSessions(sessSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Session)));
-      setAppointments(
-        apptSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Appointment))
-          .sort((a, b) => a.tokenNo - b.tokenNo)
-      );
+      setSessions(sessList);
+      setAppointments(apptList);
     } catch (error) {
-      if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(error, OperationType.LIST, 'appointments');
-      }
+      console.error(error);
       setStatusMsg('Unable to load doctor queue.');
     }
   };
@@ -148,13 +128,22 @@ function DoctorDeskContent({ org, clinic }: { org: Organization; clinic: Clinic 
     setBusy(true);
     setStatusMsg('');
     try {
-      await updateDoc(doc(db, 'appointments', activeAppt.id), {
-        doctorNotes: notes.trim().slice(0, 2000),
-        prescriptionText: prescription.trim().slice(0, 2000),
-        sharedWithPatient: shareWithPatient,
-        status: markComplete ? 'completed' : activeAppt.status,
-        updatedAt: serverTimestamp(),
+      const { error: noteErr } = await supabase.from('visit_notes').upsert({
+        appointment_id: activeAppt.id,
+        org_id: org.id,
+        clinic_id: activeAppt.clinicId,
+        doctor_notes: notes.trim().slice(0, 2000),
+        prescription_text: prescription.trim().slice(0, 2000),
+        shared_with_patient: shareWithPatient,
       });
+      if (noteErr) throw new Error(noteErr.message);
+      if (markComplete) {
+        const { error } = await supabase.rpc('set_appointment_status', {
+          p_appointment_id: activeAppt.id,
+          p_status: 'completed',
+        });
+        if (error) throw new Error(error.message);
+      }
       const okMsg = markComplete
         ? `Visit completed & notes saved for ${activeAppt.patientName}.`
         : 'Consultation notes saved.';

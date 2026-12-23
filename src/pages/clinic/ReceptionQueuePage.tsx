@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { ArrowRight, Plus, Receipt, RefreshCw, X } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
+import { APPOINTMENT_SELECT, camelize, mapAppointment } from '../../lib/mappers';
 import {
   bookAppointmentTransactional,
   callNextTokenTransactional,
@@ -66,41 +57,29 @@ function ReceptionBoard({ org, clinic }: { org: Organization; clinic: Clinic | n
     setLoading(true);
     setBanner('');
     try {
-      const [docSnap, sessSnap, apptSnap] = await Promise.all([
-        getDocs(
-          query(
-            collection(db, 'doctor_clinics'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            limit(30)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'sessions'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            where('date', '==', date),
-            limit(50)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'appointments'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            where('date', '==', date),
-            limit(150)
-          )
-        ),
+      const [docRes, sessRes, apptRes] = await Promise.all([
+        supabase
+          .from('doctor_clinics')
+          .select('*')
+          .eq('clinic_id', clinic.id)
+          .order('doctor_name')
+          .limit(50),
+        supabase.from('sessions').select('*').eq('clinic_id', clinic.id).eq('date', date).limit(100),
+        supabase
+          .from('appointments')
+          .select(APPOINTMENT_SELECT)
+          .eq('clinic_id', clinic.id)
+          .eq('date', date)
+          .order('token_no')
+          .limit(300),
       ]);
-      const docsList = docSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DoctorClinic));
-      const sessList = sessSnap.docs
-        .map((d) => ({ id: d.id, ...d.data() } as Session))
+      const firstErr = docRes.error || sessRes.error || apptRes.error;
+      if (firstErr) throw firstErr;
+      const docsList = (docRes.data ?? []).map((r) => camelize<DoctorClinic>(r));
+      const sessList = (sessRes.data ?? [])
+        .map((r) => camelize<Session>(r))
         .sort((a, b) => a.startTime.localeCompare(b.startTime));
-      const apptList = apptSnap.docs
-        .map((d) => ({ id: d.id, ...d.data() } as Appointment))
-        .sort((a, b) => a.tokenNo - b.tokenNo);
+      const apptList = (apptRes.data ?? []).map((r) => mapAppointment(r));
 
       setDoctors(docsList);
       setSessions(sessList);
@@ -111,9 +90,7 @@ function ReceptionBoard({ org, clinic }: { org: Organization; clinic: Clinic | n
         setSelectedSessionId('');
       }
     } catch (error) {
-      if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(error, OperationType.LIST, 'appointments');
-      }
+      console.error(error);
       setBanner('Unable to load reception queue.');
     } finally {
       setLoading(false);
@@ -153,10 +130,11 @@ function ReceptionBoard({ org, clinic }: { org: Organization; clinic: Clinic | n
       if (status === 'cancelled') {
         await cancelAppointmentTransactional(appt.id, 'Cancelled at reception');
       } else {
-        await updateDoc(doc(db, 'appointments', appt.id), {
-          status,
-          updatedAt: serverTimestamp(),
+        const { error } = await supabase.rpc('set_appointment_status', {
+          p_appointment_id: appt.id,
+          p_status: status,
         });
+        if (error) throw new Error(error.message);
       }
       await logAuditEvent({
         orgId: org.id,

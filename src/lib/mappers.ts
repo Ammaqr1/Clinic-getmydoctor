@@ -58,6 +58,7 @@ export function mapAppointment(row: JoinedRow): Appointment {
     sharedWithPatient: Boolean(notes?.shared_with_patient),
     // Null columns become undefined so optional-field checks behave like before.
     slotTime: base.slotTime ?? undefined,
+    patientEmail: base.patientEmail ?? undefined,
     invoiceId: base.invoiceId ?? undefined,
     reason: base.reason ?? undefined,
     cancelReason: base.cancelReason ?? undefined,

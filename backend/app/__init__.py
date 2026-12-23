@@ -1,1 +1,0 @@
-# GetMyDoctor FastAPI Backend Package

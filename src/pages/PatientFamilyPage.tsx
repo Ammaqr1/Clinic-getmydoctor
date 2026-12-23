@@ -1,10 +1,19 @@
-import { useEffect, useState } from 'react';
-import { Pencil, Star, Trash2, UserPlus, X } from 'lucide-react';
+import { useState } from 'react';
+import { Pencil, Star, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { makeId } from '../lib/bookingEngine';
 import { PatientWorkspaceLayout } from '../components/PatientWorkspaceLayout';
+import { AddPersonDialog } from '../components/AddPersonDialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
@@ -35,17 +44,14 @@ interface EditDraft {
   relation: FamilyRelation;
   gender: Gender;
   phone: string;
+  email: string;
   city: string;
 }
 
 export function PatientFamilyPage() {
   const { user, profile, familyMembers, consents, refreshUserData } = useAuth();
 
-  const [memName, setMemName] = useState('');
-  const [memRelation, setMemRelation] = useState<FamilyRelation>('spouse');
-  const [memGender, setMemGender] = useState<Gender>('female');
-  const [memPhone, setMemPhone] = useState('');
-  const [addingMember, setAddingMember] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [editing, setEditing] = useState<EditDraft | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -60,17 +66,9 @@ export function PatientFamilyPage() {
     relation: 'self' as FamilyRelation,
     gender: (selfMember?.gender || 'other') as Gender,
     phone: profile?.phone || selfMember?.phone || '',
+    email: profile?.email || user?.email || '',
     city: profile?.city || '',
   };
-
-  useEffect(() => {
-    if (!editing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setEditing(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [editing]);
 
   const openEditPrimary = () =>
     setEditing({
@@ -80,6 +78,7 @@ export function PatientFamilyPage() {
       relation: 'self',
       gender: primaryRow.gender,
       phone: primaryRow.phone,
+      email: primaryRow.email,
       city: primaryRow.city,
     });
 
@@ -91,6 +90,7 @@ export function PatientFamilyPage() {
       relation: m.relation,
       gender: m.gender,
       phone: m.phone || '',
+      email: m.email || '',
       city: '',
     });
 
@@ -103,6 +103,11 @@ export function PatientFamilyPage() {
       return;
     }
     const phone = editing.phone.trim().slice(0, 20);
+    const email = editing.email.trim().toLowerCase();
+    if (!editing.isPrimary && email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      toast.error('Enter a valid email address, or leave it empty.');
+      return;
+    }
     setSavingEdit(true);
     setStatusMsg('');
     try {
@@ -134,7 +139,13 @@ export function PatientFamilyPage() {
       } else {
         const { error } = await supabase
           .from('family_members')
-          .update({ name, phone: phone || null, gender: editing.gender, relation: editing.relation })
+          .update({
+            name,
+            phone: phone || null,
+            email: email || null,
+            gender: editing.gender,
+            relation: editing.relation,
+          })
           .eq('id', editing.id);
         if (error) throw error;
       }
@@ -145,33 +156,6 @@ export function PatientFamilyPage() {
       toast.error(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
       setSavingEdit(false);
-    }
-  };
-
-  const handleAddFamily = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user || !memName.trim()) return;
-    setAddingMember(true);
-    setStatusMsg('');
-    try {
-      const { error } = await supabase.from('family_members').insert({
-        id: makeId('fam'),
-        owner_user_id: user.uid,
-        name: memName.trim().slice(0, 120),
-        phone: memPhone.trim().slice(0, 20) || null,
-        gender: memGender,
-        relation: memRelation,
-      });
-      if (error) throw error;
-      setMemName('');
-      setMemPhone('');
-      await refreshUserData();
-      setStatusMsg('Family profile added.');
-      toast.success('Family profile added.');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to add family profile.');
-    } finally {
-      setAddingMember(false);
     }
   };
 
@@ -263,18 +247,25 @@ export function PatientFamilyPage() {
         )}
 
         <Card className="p-6 space-y-6">
-          <h2 className="font-display text-lg font-bold text-foreground">
-            Profiles ({others.length + 1})
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-lg font-bold text-foreground">
+              Profiles ({others.length + 1})
+            </h2>
+            <Button type="button" size="sm" onClick={() => setAddOpen(true)}>
+              <UserPlus className="w-3.5 h-3.5" />
+              Add Family Member
+            </Button>
+          </div>
 
           <div className="border border-border rounded-xl overflow-x-auto">
-            <Table className="min-w-[640px]">
+            <Table className="min-w-[760px]">
               <TableHeader className="bg-muted/80">
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Name</TableHead>
                   <TableHead>Relation</TableHead>
                   <TableHead>Gender</TableHead>
                   <TableHead>Phone</TableHead>
+                  <TableHead>Email</TableHead>
                   <TableHead>City</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -289,6 +280,7 @@ export function PatientFamilyPage() {
                   <TableCell className="font-mono text-muted-foreground">
                     {primaryRow.phone || '—'}
                   </TableCell>
+                  <TableCell className="text-muted-foreground">{primaryRow.email || '—'}</TableCell>
                   <TableCell>{primaryRow.city || '—'}</TableCell>
                   <TableCell className="text-right">
                     {rowActions({ primary: true, name: primaryRow.name, onEdit: openEditPrimary })}
@@ -302,6 +294,7 @@ export function PatientFamilyPage() {
                     <TableCell className="font-mono text-muted-foreground">
                       {m.phone || '—'}
                     </TableCell>
+                    <TableCell className="text-muted-foreground">{m.email || '—'}</TableCell>
                     <TableCell className="text-muted-foreground">—</TableCell>
                     <TableCell className="text-right">
                       {rowActions({
@@ -317,52 +310,6 @@ export function PatientFamilyPage() {
             </Table>
           </div>
 
-          <form onSubmit={handleAddFamily} className="pt-4 border-t border-border space-y-4">
-            <p className="text-sm font-semibold text-foreground">Add Family Member</p>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <Input
-                type="text"
-                required
-                value={memName}
-                onChange={(e) => setMemName(e.target.value)}
-                placeholder="Full Name"
-              />
-              <Select
-                value={memRelation}
-                onValueChange={(v) => setMemRelation(v as FamilyRelation)}
-              >
-                <SelectTrigger aria-label="Relation">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="spouse">Spouse</SelectItem>
-                  <SelectItem value="child">Child</SelectItem>
-                  <SelectItem value="parent">Parent</SelectItem>
-                  <SelectItem value="other">Other</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select value={memGender} onValueChange={(v) => setMemGender(v as Gender)}>
-                <SelectTrigger aria-label="Gender">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="female">Female</SelectItem>
-                  <SelectItem value="male">Male</SelectItem>
-                  <SelectItem value="other">Other</SelectItem>
-                </SelectContent>
-              </Select>
-              <Input
-                type="tel"
-                value={memPhone}
-                onChange={(e) => setMemPhone(e.target.value)}
-                placeholder="Phone (optional)"
-              />
-            </div>
-            <Button type="submit" size="sm" disabled={addingMember}>
-              <UserPlus className="w-3.5 h-3.5" />
-              {addingMember ? 'Adding...' : 'Add Family Profile'}
-            </Button>
-          </form>
         </Card>
 
         <Card className="p-6 space-y-4">
@@ -421,118 +368,139 @@ export function PatientFamilyPage() {
         </Card>
       </div>
 
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 bg-ink/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setEditing(null);
+      {user && (
+        <AddPersonDialog
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          ownerUserId={user.uid}
+          submitLabel="Add Family Profile"
+          onCreated={async (created) => {
+            await refreshUserData();
+            setStatusMsg('Family profile added.');
+            toast.success(`${created.name} added.`);
           }}
-        >
-          <form
-            onSubmit={handleSaveEdit}
-            role="dialog"
-            aria-modal="true"
-            aria-label={editing.isPrimary ? 'Edit primary profile' : 'Edit family profile'}
-            className="bg-card border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-lift"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-foreground">
-                {editing.isPrimary ? 'Edit Primary Profile' : 'Edit Family Profile'}
-              </h3>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setEditing(null)}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
+        />
+      )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-name">Full Name</Label>
-              <Input
-                id="edit-name"
-                required
-                autoFocus
-                value={editing.name}
-                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-              />
-            </div>
+      <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent>
+          {editing && (
+            <form onSubmit={handleSaveEdit} className="space-y-4">
+              <DialogHeader>
+                <DialogTitle>
+                  {editing.isPrimary ? 'Edit Primary Profile' : 'Edit Family Profile'}
+                </DialogTitle>
+                <DialogDescription>
+                  {editing.isPrimary
+                    ? 'These details are used when you book for yourself.'
+                    : 'Update the details used when booking for this person.'}
+                </DialogDescription>
+              </DialogHeader>
 
-            <div className="grid grid-cols-2 gap-3">
-              {!editing.isPrimary && (
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-name">Full Name</Label>
+                <Input
+                  id="edit-name"
+                  required
+                  value={editing.name}
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {!editing.isPrimary && (
+                  <div className="space-y-1.5">
+                    <Label>Relation</Label>
+                    <Select
+                      value={editing.relation}
+                      onValueChange={(v) =>
+                        setEditing({ ...editing, relation: v as FamilyRelation })
+                      }
+                    >
+                      <SelectTrigger aria-label="Relation">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="spouse">Spouse</SelectItem>
+                        <SelectItem value="child">Child</SelectItem>
+                        <SelectItem value="parent">Parent</SelectItem>
+                        <SelectItem value="friend">Friend</SelectItem>
+                        <SelectItem value="other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
                 <div className="space-y-1.5">
-                  <Label>Relation</Label>
+                  <Label>Gender</Label>
                   <Select
-                    value={editing.relation}
-                    onValueChange={(v) => setEditing({ ...editing, relation: v as FamilyRelation })}
+                    value={editing.gender}
+                    onValueChange={(v) => setEditing({ ...editing, gender: v as Gender })}
                   >
-                    <SelectTrigger aria-label="Relation">
+                    <SelectTrigger aria-label="Gender">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="spouse">Spouse</SelectItem>
-                      <SelectItem value="child">Child</SelectItem>
-                      <SelectItem value="parent">Parent</SelectItem>
+                      <SelectItem value="female">Female</SelectItem>
+                      <SelectItem value="male">Male</SelectItem>
                       <SelectItem value="other">Other</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-              )}
-              <div className="space-y-1.5">
-                <Label>Gender</Label>
-                <Select
-                  value={editing.gender}
-                  onValueChange={(v) => setEditing({ ...editing, gender: v as Gender })}
-                >
-                  <SelectTrigger aria-label="Gender">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="female">Female</SelectItem>
-                    <SelectItem value="male">Male</SelectItem>
-                    <SelectItem value="other">Other</SelectItem>
-                  </SelectContent>
-                </Select>
               </div>
-            </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-phone">Mobile Number</Label>
-              <Input
-                id="edit-phone"
-                type="tel"
-                value={editing.phone}
-                onChange={(e) => setEditing({ ...editing, phone: e.target.value })}
-                placeholder="+91 98765 43210"
-              />
-            </div>
-
-            {editing.isPrimary && (
               <div className="space-y-1.5">
-                <Label htmlFor="edit-city">City</Label>
+                <Label htmlFor="edit-phone">Mobile Number</Label>
                 <Input
-                  id="edit-city"
-                  value={editing.city}
-                  onChange={(e) => setEditing({ ...editing, city: e.target.value })}
-                  placeholder="Kochi"
+                  id="edit-phone"
+                  type="tel"
+                  value={editing.phone}
+                  onChange={(e) => setEditing({ ...editing, phone: e.target.value })}
+                  placeholder="+91 98765 43210"
                 />
               </div>
-            )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={savingEdit}>
-                {savingEdit ? 'Saving...' : 'Save Changes'}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-email">
+                  Email{' '}
+                  <span className="font-normal text-muted-foreground">
+                    {editing.isPrimary ? '(your sign-in email)' : '(optional)'}
+                  </span>
+                </Label>
+                <Input
+                  id="edit-email"
+                  type="email"
+                  value={editing.email}
+                  readOnly={editing.isPrimary}
+                  disabled={editing.isPrimary}
+                  onChange={(e) => setEditing({ ...editing, email: e.target.value })}
+                  placeholder="name@example.com"
+                />
+              </div>
+
+              {editing.isPrimary && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-city">City</Label>
+                  <Input
+                    id="edit-city"
+                    value={editing.city}
+                    onChange={(e) => setEditing({ ...editing, city: e.target.value })}
+                    placeholder="Kochi"
+                  />
+                </div>
+              )}
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setEditing(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={savingEdit}>
+                  {savingEdit ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </PatientWorkspaceLayout>
   );
 }

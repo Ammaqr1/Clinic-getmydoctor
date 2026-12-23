@@ -1,16 +1,3 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
 import type {
   Appointment,
   AppointmentChannel,
@@ -21,7 +8,6 @@ import type {
   ScheduleException,
   Session,
 } from '../types/clinicq';
-import { db, handleFirestoreError, OperationType } from './firebase';
 import { supabase } from './supabase';
 
 export function makeSlug(input: string): string {
@@ -56,6 +42,19 @@ export function todayISTDate(): string {
     month: '2-digit',
     day: '2-digit',
   }).format(new Date());
+}
+
+/** Minutes since midnight, India time. */
+export function nowISTMinutes(): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: IST_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const h = Number(parts.find((x) => x.type === 'hour')?.value ?? 0);
+  const m = Number(parts.find((x) => x.type === 'minute')?.value ?? 0);
+  return h * 60 + m;
 }
 
 export function currentISTYear(): number {
@@ -171,6 +170,7 @@ export function cleanOptional<T extends Record<string, unknown>>(obj: T): T {
   return result as T;
 }
 
+/** Best-effort audit entry; never blocks the action it describes. */
 export async function logAuditEvent(params: {
   orgId: string;
   action: string;
@@ -178,24 +178,15 @@ export async function logAuditEvent(params: {
   entityId?: string;
   summary: string;
 }): Promise<void> {
-  const { data: authData } = await supabase.auth.getUser();
-  const user = authData.user ? { uid: authData.user.id, email: authData.user.email } : null;
-  if (!user) return;
-  const logId = makeId('log');
   try {
-    await setDoc(
-      doc(db, 'audit_logs', logId),
-      cleanOptional({
-        orgId: params.orgId,
-        actorUid: user.uid,
-        actorEmail: user.email || '',
-        action: params.action,
-        entity: params.entity,
-        entityId: params.entityId || '',
-        summary: params.summary.slice(0, 290),
-        createdAt: serverTimestamp(),
-      })
-    );
+    const { error } = await supabase.rpc('write_audit', {
+      p_org: params.orgId,
+      p_action: params.action,
+      p_entity: params.entity,
+      p_entity_id: params.entityId || null,
+      p_summary: params.summary.slice(0, 290),
+    });
+    if (error) throw error;
   } catch (err) {
     console.warn('Audit log write skipped:', err);
   }
@@ -207,6 +198,7 @@ export interface BookAppointmentInput {
   patientProfileId?: string;
   patientName: string;
   patientPhone?: string;
+  patientEmail?: string;
   patientRelation?: string;
   channel: AppointmentChannel;
   slotTime?: string;
@@ -230,6 +222,7 @@ export async function bookAppointmentTransactional(
     p_patient_profile_id: input.patientProfileId || null,
     p_slot_time: input.slotTime || null,
     p_reason: input.reason || null,
+    p_patient_email: input.patientEmail || null,
   });
   if (error) throw new Error(error.message);
   const appt = data as { id: string; token_no: number; slot_time: string | null };
@@ -272,152 +265,40 @@ export async function callNextTokenTransactional(params: {
   nextAppointmentId: string;
   nextTokenNo: number;
 }): Promise<void> {
-  const sessionRef = doc(db, 'sessions', params.sessionId);
-  const nextRef = doc(db, 'appointments', params.nextAppointmentId);
-  const activeRef = params.activeAppointmentId
-    ? doc(db, 'appointments', params.activeAppointmentId)
-    : null;
-
-  try {
-    await runTransaction(db, async (tx) => {
-      if (activeRef) {
-        tx.update(activeRef, {
-          status: 'completed',
-          updatedAt: serverTimestamp(),
-        });
-      }
-      tx.update(nextRef, {
-        status: 'in_consultation',
-        updatedAt: serverTimestamp(),
-      });
-      tx.update(sessionRef, {
-        currentTokenNo: params.nextTokenNo,
-        updatedAt: serverTimestamp(),
-      });
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(error, OperationType.UPDATE, `sessions/${params.sessionId}`);
-    }
-    throw error;
-  }
+  // The database finishes whoever is currently inside and starts the chosen patient.
+  const { error } = await supabase.rpc('call_token', {
+    p_session_id: params.sessionId,
+    p_appointment_id: params.nextAppointmentId,
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function skipAppointmentTokenTransactional(params: {
   sessionId: string;
   appointmentId: string;
 }): Promise<number> {
-  const sessionRef = doc(db, 'sessions', params.sessionId);
-  const apptRef = doc(db, 'appointments', params.appointmentId);
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const sessSnap = await tx.get(sessionRef);
-      if (!sessSnap.exists()) throw new Error('Session not found.');
-      const sess = sessSnap.data() as Session;
-      const newToken = sess.nextTokenNo;
-
-      tx.update(sessionRef, {
-        nextTokenNo: newToken + 1,
-        updatedAt: serverTimestamp(),
-      });
-      tx.update(apptRef, {
-        tokenNo: newToken,
-        status: 'checked_in',
-        updatedAt: serverTimestamp(),
-      });
-      return newToken;
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(error, OperationType.UPDATE, `appointments/${params.appointmentId}`);
-    }
-    throw error;
-  }
+  const { data, error } = await supabase.rpc('skip_token', {
+    p_appointment_id: params.appointmentId,
+  });
+  if (error) throw new Error(error.message);
+  return (data as { token_no: number }).token_no;
 }
 
+/**
+ * Publishes missing sessions for the next `daysAhead` days. The database reads the doctor's
+ * weekly hours and saved exceptions itself, so save any new exception before calling this.
+ */
 export async function generateSessionsForDoctorClinic(
   doctorClinic: DoctorClinic,
-  exceptions: ScheduleException[],
+  _exceptions: ScheduleException[],
   daysAhead = 14
 ): Promise<number> {
-  const startDate = todayISTDate();
-  const existingQ = query(
-    collection(db, 'sessions'),
-    where('orgId', '==', doctorClinic.orgId),
-    where('doctorClinicId', '==', doctorClinic.id),
-    limit(60)
-  );
-  const existingSnap = await getDocs(existingQ);
-  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
-
-  const batch = writeBatch(db);
-  let createdCount = 0;
-
-  for (let offset = 0; offset < daysAhead; offset++) {
-    const dateStr = addDays(startDate, offset);
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-
-    const dayExceptions = exceptions.filter((e) => e.date === dateStr);
-    const hasLeave = dayExceptions.some((e) => e.type === 'leave');
-    if (hasLeave) continue;
-
-    const customHours = dayExceptions.filter((e) => e.type === 'custom_hours' || e.type === 'extra');
-    const windows =
-      customHours.length > 0
-        ? customHours.map((e) => ({
-            startTime: e.startTime || '10:00',
-            endTime: e.endTime || '13:00',
-          }))
-        : (doctorClinic.weeklySchedules || []).filter((w) => w.weekday === weekday);
-
-    for (const win of windows) {
-      const compactStart = win.startTime.replace(':', '');
-      const sessionId = `${doctorClinic.id}_${dateStr}_${compactStart}`;
-      if (existingIds.has(sessionId)) continue;
-
-      const slotCap =
-        doctorClinic.bookingMode === 'slot'
-          ? Math.max(
-              1,
-              Math.floor(
-                (parseTimeToMinutes(win.endTime) - parseTimeToMinutes(win.startTime)) /
-                  Math.max(5, doctorClinic.slotMinutes || 15)
-              )
-            )
-          : doctorClinic.maxTokens;
-
-      batch.set(doc(db, 'sessions', sessionId), {
-        orgId: doctorClinic.orgId,
-        clinicId: doctorClinic.clinicId,
-        clinicName: doctorClinic.clinicName || '',
-        doctorClinicId: doctorClinic.id,
-        doctorName: doctorClinic.doctorName,
-        date: dateStr,
-        startTime: win.startTime,
-        endTime: win.endTime,
-        mode: doctorClinic.bookingMode,
-        capacity: Math.min(200, Math.max(1, slotCap)),
-        walkinReservePct: doctorClinic.walkinReservePct,
-        avgConsultMinutes: doctorClinic.avgConsultMinutes,
-        slotMinutes: doctorClinic.slotMinutes,
-        nextTokenNo: 1,
-        currentTokenNo: 0,
-        bookedCount: 0,
-        takenSlots: [],
-        status: 'open',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      createdCount++;
-    }
-  }
-
-  if (createdCount > 0) {
-    await batch.commit();
-  }
-  return createdCount;
+  const { data, error } = await supabase.rpc('generate_sessions', {
+    p_doctor_clinic_id: doctorClinic.id,
+    p_days_ahead: daysAhead,
+  });
+  if (error) throw new Error(error.message);
+  return Number(data ?? 0);
 }
 
 /**
@@ -426,75 +307,37 @@ export async function generateSessionsForDoctorClinic(
  */
 export async function syncFutureSessionsForDoctorClinic(
   doctorClinic: DoctorClinic,
-  exceptions: ScheduleException[],
+  _exceptions: ScheduleException[],
   daysAhead = 14
 ): Promise<{ created: number; replaced: number }> {
-  const today = todayISTDate();
-  const existingQ = query(
-    collection(db, 'sessions'),
-    where('orgId', '==', doctorClinic.orgId),
-    where('doctorClinicId', '==', doctorClinic.id),
-    limit(80)
-  );
-  const existingSnap = await getDocs(existingQ);
-
-  const deleteBatch = writeBatch(db);
-  let replaced = 0;
-
-  for (const d of existingSnap.docs) {
-    const sess = d.data() as Session;
-    if (sess.date >= today && sess.status === 'open' && sess.bookedCount === 0) {
-      deleteBatch.delete(d.ref);
-      replaced++;
-    }
-  }
-
-  if (replaced > 0) {
-    await deleteBatch.commit();
-  }
-
-  const created = await generateSessionsForDoctorClinic(doctorClinic, exceptions, daysAhead);
-  return { created, replaced };
+  const { data, error } = await supabase.rpc('sync_future_sessions', {
+    p_doctor_clinic_id: doctorClinic.id,
+    p_days_ahead: daysAhead,
+  });
+  if (error) throw new Error(error.message);
+  const res = (data ?? {}) as { created?: number; replaced?: number };
+  return { created: Number(res.created ?? 0), replaced: Number(res.replaced ?? 0) };
 }
 
+/** Cancels a session and every booked / checked-in appointment in it. Returns how many were cancelled. */
 export async function cancelSessionAndNotifyAppointments(
   sessionId: string,
-  orgId: string,
-  reason: string
+  _orgId: string,
+  _reason: string
 ): Promise<number> {
-  try {
-    await updateDoc(doc(db, 'sessions', sessionId), {
-      status: 'cancelled',
-      updatedAt: serverTimestamp(),
-    });
-    const apptsSnap = await getDocs(
-      query(
-        collection(db, 'appointments'),
-        where('orgId', '==', orgId),
-        where('sessionId', '==', sessionId),
-        limit(150)
-      )
-    );
-    const batch = writeBatch(db);
-    let affected = 0;
-    for (const d of apptsSnap.docs) {
-      const data = d.data() as Appointment;
-      if (['booked', 'checked_in'].includes(data.status)) {
-        batch.update(d.ref, {
-          status: 'cancelled',
-          cancelReason: reason || 'Clinic cancelled this session',
-          updatedAt: serverTimestamp(),
-        });
-        affected++;
-      }
-    }
-    if (affected > 0) {
-      await batch.commit();
-    }
-    return affected;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `sessions/${sessionId}`);
-  }
+  const { count, error: countErr } = await supabase
+    .from('appointments')
+    .select('id', { count: 'exact', head: true })
+    .eq('session_id', sessionId)
+    .in('status', ['booked', 'checked_in']);
+  if (countErr) throw new Error(countErr.message);
+
+  const { error } = await supabase.rpc('set_session_status', {
+    p_session_id: sessionId,
+    p_status: 'cancelled',
+  });
+  if (error) throw new Error(error.message);
+  return count ?? 0;
 }
 
 export async function createInvoiceTransactional(params: {
@@ -511,84 +354,21 @@ export async function createInvoiceTransactional(params: {
   paidAmount?: number;
   paymentRef?: string;
 }): Promise<{ invoiceId: string; invoiceNo: string }> {
-  const invoiceId = makeId('inv');
-  const orgRef = doc(db, 'organizations', params.orgId);
-  const invRef = doc(db, 'invoices', invoiceId);
-  const apptRef = doc(db, 'appointments', params.appointment.id);
-
-  try {
-    const res = await runTransaction(db, async (tx) => {
-      const orgSnap = await tx.get(orgRef);
-      if (!orgSnap.exists()) throw new Error('Organization not found.');
-      const orgData = orgSnap.data();
-
-      const currentYear = currentISTYear();
-      const lastNo =
-        orgData.invoiceCounterYear === currentYear ? Number(orgData.invoiceCounterLastNo || 0) : 0;
-      const nextNo = lastNo + 1;
-      const invoiceNo = `CLQ-${currentYear}-${String(nextNo).padStart(6, '0')}`;
-
-      const subtotal = params.items.reduce((acc, item) => acc + item.amount, 0);
-      const taxable = Math.max(0, subtotal - params.discount);
-      const taxAmount = Math.round((taxable * params.taxRate) / 100);
-      const total = taxable + taxAmount;
-      const paid = Math.max(0, Math.min(total, params.paidAmount || 0));
-      const status = paid >= total ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
-
-      const payments =
-        paid > 0 && params.paymentMethod
-          ? [
-              {
-                amount: paid,
-                method: params.paymentMethod,
-                reference: params.paymentRef || '',
-                paidAt: new Date().toISOString(),
-              },
-            ]
-          : [];
-
-      tx.update(orgRef, {
-        invoiceCounterYear: currentYear,
-        invoiceCounterLastNo: nextNo,
-        updatedAt: serverTimestamp(),
-      });
-
-      tx.set(invRef, {
-        orgId: params.orgId,
-        clinicId: params.clinicId,
-        clinicName: params.clinicName,
-        clinicAddress: params.clinicAddress,
-        clinicGstin: params.clinicGstin || '',
-        appointmentId: params.appointment.id,
-        patientUserId: params.appointment.patientUserId || '',
-        patientName: params.appointment.patientName,
-        patientPhone: params.appointment.patientPhone || '',
-        invoiceNo,
-        items: params.items,
-        subtotal,
-        discount: params.discount,
-        taxRate: params.taxRate,
-        taxAmount,
-        total,
-        paidAmount: paid,
-        status,
-        payments,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      tx.update(apptRef, {
-        invoiceId,
-        updatedAt: serverTimestamp(),
-      });
-
-      return { invoiceId, invoiceNo };
-    });
-    return res;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(error, OperationType.WRITE, `invoices/${invoiceId}`);
-    }
-    throw error;
-  }
+  // Totals, tax, the running invoice number and the clinic snapshot are all computed in the database.
+  const { data, error } = await supabase.rpc('create_invoice', {
+    p_appointment_id: params.appointment.id,
+    p_items: params.items.map((i) => ({
+      description: i.description,
+      qty: i.qty,
+      unitPrice: i.unitPrice,
+    })),
+    p_discount: params.discount,
+    p_tax_rate: params.taxRate,
+    p_paid_amount: params.paidAmount || 0,
+    p_payment_method: params.paymentMethod || null,
+    p_payment_reference: params.paymentRef || null,
+  });
+  if (error) throw new Error(error.message);
+  const inv = data as { id: string; invoice_no: string };
+  return { invoiceId: inv.id, invoiceNo: inv.invoice_no };
 }

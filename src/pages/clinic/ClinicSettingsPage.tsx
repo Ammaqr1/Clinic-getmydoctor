@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteField, doc, getDoc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { toast } from 'sonner';
-import { db } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
 import { consumeOrgSignupDraft, useAuth } from '../../context/AuthContext';
-import { currentISTYear, makeId, makeSlug } from '../../lib/bookingEngine';
-import { seedDemoClinicCatalog } from '../../lib/demoSeed';
+import { makeId, makeSlug } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
 import {
   ClinicLocationPicker,
@@ -90,66 +88,14 @@ function ClinicSettingsContent({
     setBusy(true);
     setMsg('');
     try {
-      const newOrgId = makeId('org');
-      const wsRef = doc(db, 'user_workspaces', user.uid);
-      const wsSnap = await getDoc(wsRef);
-
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'organizations', newOrgId), {
-        ownerId: user.uid,
-        name: orgName.trim(),
-        legalName: legalName.trim(),
-        gstin: gstin.trim(),
-        licenseNo: licenseNo.trim(),
-        slug: makeSlug(orgName),
-        status: 'pending',
-        plan: 'starter',
-        invoiceCounterYear: currentISTYear(),
-        invoiceCounterLastNo: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      // One database call creates the organization, the owner membership and the audit entry.
+      const { error } = await supabase.rpc('create_organization', {
+        p_name: orgName.trim(),
+        p_legal_name: legalName.trim() || null,
+        p_gstin: gstin.trim() || null,
+        p_license_no: licenseNo.trim() || null,
       });
-      batch.set(doc(db, 'organizations', newOrgId, 'members', user.uid), {
-        orgId: newOrgId,
-        userId: user.uid,
-        email: (user.email || '').toLowerCase(),
-        fullName: user.displayName || 'Clinic Owner',
-        role: 'owner',
-        clinicIds: [],
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'memberships', `${newOrgId}_${user.uid}`), {
-        orgId: newOrgId,
-        orgName: orgName.trim(),
-        userId: user.uid,
-        email: (user.email || '').toLowerCase(),
-        role: 'owner',
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (!wsSnap.exists()) {
-        batch.set(wsRef, {
-          userId: user.uid,
-          orgIds: [newOrgId],
-          lastOrgId: newOrgId,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const curIds: string[] = Array.isArray(wsSnap.data().orgIds)
-          ? (wsSnap.data().orgIds as string[])
-          : [];
-        batch.update(wsRef, {
-          orgIds: curIds.includes(newOrgId) ? curIds : [...curIds, newOrgId],
-          lastOrgId: newOrgId,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
+      if (error) throw new Error(error.message);
       const okMsg = 'Organization created. Now add your first clinic location below.';
       setMsg(okMsg);
       toast.success(okMsg);
@@ -184,59 +130,62 @@ function ClinicSettingsContent({
       const trimmedPlaceId = (locationVal.placeId || '').trim();
 
       if (clinic) {
-        await updateDoc(doc(db, 'clinics', clinic.id), {
-          name: clinicName.trim(),
-          address: address.trim(),
-          city: city.trim(),
-          area: area.trim(),
-          phone: phone.trim(),
-          specialties: specs,
-          languages: langs,
-          openingHours: openingHours.trim(),
-          walkinReservePct: Number(walkinPct),
-          mapUrl: trimmedMapUrl ? trimmedMapUrl : deleteField(),
-          latitude: hasLat && hasLng ? locationVal.latitude : deleteField(),
-          longitude: hasLat && hasLng ? locationVal.longitude : deleteField(),
-          placeId: trimmedPlaceId ? trimmedPlaceId : deleteField(),
-          updatedAt: serverTimestamp(),
-        });
+        const { error } = await supabase
+          .from('clinics')
+          .update({
+            name: clinicName.trim(),
+            address: address.trim(),
+            city: city.trim(),
+            area: area.trim() || null,
+            phone: phone.trim(),
+            specialties: specs,
+            languages: langs,
+            opening_hours: openingHours.trim() || null,
+            walkin_reserve_pct: Number(walkinPct),
+            map_url: trimmedMapUrl || null,
+            latitude: hasLat && hasLng ? locationVal.latitude : null,
+            longitude: hasLat && hasLng ? locationVal.longitude : null,
+            place_id: trimmedPlaceId || null,
+          })
+          .eq('id', clinic.id);
+        if (error) throw new Error(error.message);
         const okMsg = 'Clinic settings and Google Maps location updated.';
         setMsg(okMsg);
         toast.success(okMsg);
       } else {
         const cid = makeId('cln');
-        const batch = writeBatch(db);
-        const createPayload: Record<string, unknown> = {
-          orgId: org.id,
-          ownerId: user.uid,
+        const { error } = await supabase.from('clinics').insert({
+          id: cid,
+          org_id: org.id,
+          owner_id: user.uid,
           name: clinicName.trim(),
           slug: `${makeSlug(clinicName)}-${cid.slice(-4)}`,
           address: address.trim(),
           city: city.trim(),
-          area: area.trim(),
+          area: area.trim() || null,
           phone: phone.trim(),
-          timezone: 'Asia/Kolkata',
           specialties: specs.length > 0 ? specs : ['General Medicine'],
           languages: langs.length > 0 ? langs : ['English'],
-          openingHours: openingHours.trim(),
-          bookingWindowDays: 14,
-          cutoffMinutes: 30,
-          walkinReservePct: Number(walkinPct),
-          imageKey: 'bengaluru',
-          isPublished: true,
-          verificationStatus: isPlatformAdmin ? 'verified' : 'pending',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (trimmedMapUrl) createPayload.mapUrl = trimmedMapUrl;
-        if (hasLat && hasLng) {
-          createPayload.latitude = locationVal.latitude;
-          createPayload.longitude = locationVal.longitude;
+          opening_hours: openingHours.trim() || null,
+          booking_window_days: 14,
+          cutoff_minutes: 30,
+          walkin_reserve_pct: Number(walkinPct),
+          image_key: 'bengaluru',
+          is_published: true,
+          verification_status: 'pending',
+          map_url: trimmedMapUrl || null,
+          latitude: hasLat && hasLng ? locationVal.latitude : null,
+          longitude: hasLat && hasLng ? locationVal.longitude : null,
+          place_id: trimmedPlaceId || null,
+        });
+        if (error) throw new Error(error.message);
+        if (isPlatformAdmin) {
+          const { error: vErr } = await supabase.rpc('admin_set_clinic_verification', {
+            p_clinic: cid,
+            p_status: 'verified',
+          });
+          if (vErr) throw new Error(vErr.message);
         }
-        if (trimmedPlaceId) createPayload.placeId = trimmedPlaceId;
-
-        batch.set(doc(db, 'clinics', cid), createPayload);
-        await batch.commit();
         const okMsg = isPlatformAdmin
           ? 'Clinic created and published!'
           : 'Clinic created! A platform admin will verify it for public search.';
@@ -248,20 +197,6 @@ function ClinicSettingsContent({
       const errText = err instanceof Error ? err.message : 'Unable to save clinic.';
       setMsg(errText);
       toast.error(errText);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSeedDemo = async () => {
-    if (!user) return;
-    setBusy(true);
-    setMsg('');
-    try {
-      const res = await seedDemoClinicCatalog(user, isPlatformAdmin);
-      setMsg(res.message);
-      toast.success(res.message);
-      await refreshUserData();
     } finally {
       setBusy(false);
     }
@@ -281,16 +216,6 @@ function ClinicSettingsContent({
           <h2 className="font-display text-base font-bold text-foreground">
             Clinic Onboarding Checklist
           </h2>
-          {user && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSeedDemo}
-              className="px-3.5 py-1.5 text-xs font-semibold text-secondary-foreground bg-secondary border border-border rounded-xl hover:opacity-90 cursor-pointer"
-            >
-              Load Sample Clinic Network
-            </button>
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
           <div className="flex items-center gap-2 p-3 bg-background rounded-xl border border-border">

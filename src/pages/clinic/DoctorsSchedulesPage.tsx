@@ -1,20 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { CalendarPlus, Clock, Edit3, Info, Plus, Trash2, UserPen, X } from 'lucide-react';
-import { db } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
+import { camelize, snakeize } from '../../lib/mappers';
 import { DoctorAvatar } from '../../components/DoctorAvatar';
 import { DoctorAvatarPicker } from '../../components/DoctorAvatarPicker';
 import { WholeNumberInput } from '../../components/WholeNumberInput';
@@ -186,44 +174,46 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
   const loadAll = async () => {
     if (!clinic) return;
     try {
-      const [docSnap, excSnap, sessSnap] = await Promise.all([
-        getDocs(
-          query(
-            collection(db, 'doctor_clinics'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            limit(30)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'schedule_exceptions'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            limit(50)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'sessions'),
-            where('orgId', '==', org.id),
-            where('clinicId', '==', clinic.id),
-            limit(120)
-          )
-        ),
+      const [docRes, excRes, sessRes] = await Promise.all([
+        supabase
+          .from('doctor_clinics')
+          .select('*')
+          .eq('clinic_id', clinic.id)
+          .order('doctor_name')
+          .limit(100),
+        supabase
+          .from('schedule_exceptions')
+          .select('*')
+          .eq('clinic_id', clinic.id)
+          .gte('date', todayISTDate())
+          .order('date')
+          .limit(200),
+        supabase
+          .from('sessions')
+          .select('*')
+          .eq('clinic_id', clinic.id)
+          .gte('date', todayISTDate())
+          .order('date')
+          .limit(300),
       ]);
-      const docList = docSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DoctorClinic));
+      const firstErr = docRes.error || excRes.error || sessRes.error;
+      if (firstErr) throw new Error(firstErr.message);
+      const docList = (docRes.data ?? []).map((r) => ({
+        ...camelize<DoctorClinic>(r),
+        clinicName: clinic.name,
+        clinicCity: clinic.city,
+      }));
       setDoctors(docList);
       if (docList.length > 0 && !excDoctorId) setExcDoctorId(docList[0].id);
       setExceptions(
-        excSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as ScheduleException))
-          .sort((a, b) => a.date.localeCompare(b.date))
+        (excRes.data ?? []).map((r) => {
+          const ex = camelize<ScheduleException>(r);
+          return { ...ex, startTime: ex.startTime ?? '', endTime: ex.endTime ?? '', reason: ex.reason ?? '' };
+        })
       );
       setSessions(
-        sessSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Session))
-          .filter((s) => s.date >= todayISTDate())
+        (sessRes.data ?? [])
+          .map((r) => camelize<Session>(r))
           .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))
       );
     } catch (err) {
@@ -331,11 +321,11 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
         newDocPayload.photoUrl = trimmedPhotoUrl;
       }
 
-      await setDoc(doc(db, 'doctor_clinics', id), {
-        ...newDocPayload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const { clinicName: _cn, clinicCity: _cc, ...insertable } = newDocPayload;
+      const { error: insErr } = await supabase
+        .from('doctor_clinics')
+        .insert({ id, ...snakeize(insertable as Record<string, unknown>) });
+      if (insErr) throw new Error(insErr.message);
 
       await logAuditEvent({
         orgId: org.id,
@@ -434,11 +424,14 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
         weeklySchedules: editScheduleCfg.weeklySchedules,
       };
 
-      await updateDoc(doc(db, 'doctor_clinics', editingDoc.id), {
-        ...updatedFields,
-        photoUrl: trimmedPhotoUrl ? trimmedPhotoUrl : deleteField(),
-        updatedAt: serverTimestamp(),
-      });
+      const { error: updErr } = await supabase
+        .from('doctor_clinics')
+        .update({
+          ...snakeize(updatedFields as Record<string, unknown>),
+          photo_url: trimmedPhotoUrl || null,
+        })
+        .eq('id', editingDoc.id);
+      if (updErr) throw new Error(updErr.message);
 
       const docExceptions = exceptions.filter((ex) => ex.doctorClinicId === editingDoc.id);
       const updatedDoctor: DoctorClinic = {
@@ -523,18 +516,18 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
         reason: excReason.trim() || (excType === 'leave' ? 'Doctor on leave' : 'Custom hours'),
       };
 
-      await setDoc(doc(db, 'schedule_exceptions', id), {
-        orgId: newException.orgId,
-        clinicId: newException.clinicId,
-        doctorClinicId: newException.doctorClinicId,
+      const { error: excErr } = await supabase.from('schedule_exceptions').insert({
+        id,
+        org_id: newException.orgId,
+        clinic_id: newException.clinicId,
+        doctor_clinic_id: newException.doctorClinicId,
         date: newException.date,
         type: newException.type,
-        startTime: newException.startTime,
-        endTime: newException.endTime,
+        start_time: newException.startTime || null,
+        end_time: newException.endTime || null,
         reason: newException.reason,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
+      if (excErr) throw new Error(excErr.message);
 
       // Immediately sync open unbooked sessions for this doctor so leave/custom hours apply cleanly
       const targetDoc = doctors.find((d) => d.id === excDoctorId);
@@ -561,7 +554,8 @@ function DoctorsSchedulesContent({ org, clinic }: { org: Organization; clinic: C
     setBusy(true);
     setErrMsg('');
     try {
-      await deleteDoc(doc(db, 'schedule_exceptions', ex.id));
+      const { error: delErr } = await supabase.from('schedule_exceptions').delete().eq('id', ex.id);
+      if (delErr) throw new Error(delErr.message);
       const targetDoc = doctors.find((d) => d.id === ex.doctorClinicId);
       if (targetDoc) {
         const remaining = exceptions.filter((item) => item.id !== ex.id && item.doctorClinicId === ex.doctorClinicId);

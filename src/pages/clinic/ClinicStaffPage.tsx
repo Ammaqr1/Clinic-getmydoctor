@@ -1,18 +1,8 @@
 import { useEffect, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { UserPlus } from 'lucide-react';
-import { db } from '../../lib/firebase';
-import { logAuditEvent } from '../../lib/bookingEngine';
+import { supabase } from '../../lib/supabase';
+import { camelize } from '../../lib/mappers';
+import { logAuditEvent, makeId } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
 import {
   Table,
@@ -33,12 +23,23 @@ function ClinicStaffContent({ org }: { org: Organization }) {
   const [msg, setMsg] = useState('');
 
   const load = async () => {
-    const [memSnap, logSnap] = await Promise.all([
-      getDocs(query(collection(db, 'memberships'), where('orgId', '==', org.id), limit(30))),
-      getDocs(query(collection(db, 'audit_logs'), where('orgId', '==', org.id), limit(30))),
+    const [memRes, logRes] = await Promise.all([
+      supabase.from('org_members').select('*').eq('org_id', org.id).order('created_at').limit(100),
+      supabase
+        .from('audit_logs')
+        .select('*')
+        .eq('org_id', org.id)
+        .order('created_at', { ascending: false })
+        .limit(30),
     ]);
-    setMembers(memSnap.docs.map((d) => ({ id: d.id, ...d.data() } as MembershipIndex)));
-    setLogs(logSnap.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLog)));
+    setMembers(
+      (memRes.data ?? []).map((r) => ({
+        ...camelize<MembershipIndex>(r),
+        orgName: org.name,
+        userId: (r.user_id as string | null) ?? undefined,
+      }))
+    );
+    setLogs((logRes.data ?? []).map((r) => camelize<AuditLog>(r)));
   };
 
   useEffect(() => {
@@ -53,17 +54,20 @@ function ClinicStaffContent({ org }: { org: Organization }) {
     setBusy(true);
     setMsg('');
     try {
-      const memId = `${org.id}_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
-      await setDoc(doc(db, 'memberships', memId), {
-        orgId: org.id,
-        orgName: org.name,
-        userId: '',
+      const memId = makeId('mem');
+      // Access is linked automatically when this email signs in (database trigger).
+      const { error } = await supabase.from('org_members').insert({
+        id: memId,
+        org_id: org.id,
         email: cleanEmail,
         role: inviteRole,
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        is_active: true,
       });
+      if (error) {
+        throw new Error(
+          error.code === '23505' ? `${cleanEmail} is already on this team.` : error.message
+        );
+      }
       await logAuditEvent({
         orgId: org.id,
         action: 'staff_invited',
@@ -84,15 +88,13 @@ function ClinicStaffContent({ org }: { org: Organization }) {
   };
 
   const toggleActive = async (m: MembershipIndex) => {
-    await updateDoc(doc(db, 'memberships', m.id), {
-      isActive: !m.isActive,
-      updatedAt: serverTimestamp(),
-    });
-    if (m.userId) {
-      await updateDoc(doc(db, 'organizations', org.id, 'members', m.userId), {
-        isActive: !m.isActive,
-        updatedAt: serverTimestamp(),
-      });
+    const { error } = await supabase
+      .from('org_members')
+      .update({ is_active: !m.isActive })
+      .eq('id', m.id);
+    if (error) {
+      setMsg(error.message);
+      return;
     }
     await logAuditEvent({
       orgId: org.id,

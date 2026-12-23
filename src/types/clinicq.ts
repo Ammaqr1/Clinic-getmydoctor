@@ -8,7 +8,7 @@ export type AppointmentStatus =
   | 'no_show'
   | 'cancelled';
 export type AppointmentChannel = 'web' | 'walkin' | 'phone' | 'whatsapp';
-export type FamilyRelation = 'self' | 'spouse' | 'child' | 'parent' | 'other';
+export type FamilyRelation = 'self' | 'spouse' | 'child' | 'parent' | 'friend' | 'other';
 export type PaymentMethod = 'cash' | 'upi' | 'card' | 'online';
 export type InvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'void';
 
@@ -31,6 +31,7 @@ export interface FamilyMember {
   ownerUserId: string;
   name: string;
   phone?: string;
+  email?: string;
   gender: 'male' | 'female' | 'other';
   dob?: string;
   relation: FamilyRelation;
@@ -201,6 +202,7 @@ export interface Appointment {
   patientProfileId?: string;
   patientName: string;
   patientPhone?: string;
+  patientEmail?: string;
   patientRelation?: string;
   channel: AppointmentChannel;
   date: string;

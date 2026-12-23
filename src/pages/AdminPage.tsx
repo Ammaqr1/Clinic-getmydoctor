@@ -1,21 +1,12 @@
 import { useEffect, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  updateDoc,
-} from 'firebase/firestore';
 import { Check, X } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
+import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
-import { seedDemoClinicCatalog } from '../lib/demoSeed';
 import type { Clinic } from '../types/clinicq';
 
 export function AdminPage() {
-  const { user, authReady, isPlatformAdmin, signInWithGoogle, refreshUserData } = useAuth();
+  const { user, authReady, isPlatformAdmin, signInWithGoogle } = useAuth();
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -25,8 +16,13 @@ export function AdminPage() {
     if (!isPlatformAdmin) return;
     setLoading(true);
     try {
-      const snap = await getDocs(query(collection(db, 'clinics'), limit(60)));
-      setClinics(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Clinic)));
+      const { data, error } = await supabase
+        .from('clinics')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      setClinics((data ?? []).map((r) => camelize<Clinic>(r)));
     } finally {
       setLoading(false);
     }
@@ -42,27 +38,15 @@ export function AdminPage() {
   const handleVerify = async (clinicId: string, status: 'verified' | 'rejected') => {
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'clinics', clinicId), {
-        verificationStatus: status,
-        isPublished: status === 'verified',
-        updatedAt: serverTimestamp(),
+      const { error } = await supabase.rpc('admin_set_clinic_verification', {
+        p_clinic: clinicId,
+        p_status: status,
       });
+      if (error) throw new Error(error.message);
       setMsg(`Clinic ${status}.`);
       await loadClinics();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSeedVerified = async () => {
-    if (!user) return;
-    setBusy(true);
-    setMsg('');
-    try {
-      const res = await seedDemoClinicCatalog(user, true);
-      setMsg(res.message);
-      await refreshUserData();
-      await loadClinics();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Update failed.');
     } finally {
       setBusy(false);
     }
@@ -121,14 +105,6 @@ export function AdminPage() {
             Verify clinic organizations before they appear in public search.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleSeedVerified}
-          className="px-4 py-2.5 text-xs font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 cursor-pointer shadow-soft"
-        >
-          Seed Verified Sample Clinics
-        </button>
       </div>
 
       {msg && (
@@ -142,8 +118,7 @@ export function AdminPage() {
           <div className="p-8 text-center text-sm text-muted-foreground">Loading clinics...</div>
         ) : clinics.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted-foreground">
-            No clinics registered yet. Click &ldquo;Seed Verified Sample Clinics&rdquo; to populate
-            sample Indian outpatient clinics.
+            No clinics registered yet.
           </div>
         ) : (
           <table className="w-full text-sm">

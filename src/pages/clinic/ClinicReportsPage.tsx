@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
+import { mapAppointment, mapInvoice } from '../../lib/mappers';
 import { addDays, formatINR, todayISTDate } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
 import {
@@ -25,13 +25,21 @@ function ClinicReportsContent({ org }: { org: Organization }) {
     async function load() {
       setLoading(true);
       try {
-        const [apptSnap, invSnap] = await Promise.all([
-          getDocs(query(collection(db, 'appointments'), where('orgId', '==', org.id), limit(200))),
-          getDocs(query(collection(db, 'invoices'), where('orgId', '==', org.id), limit(200))),
+        const [apptRes, invRes] = await Promise.all([
+          supabase
+            .from('appointments')
+            .select('*')
+            .eq('org_id', org.id)
+            .gte('date', fromDate)
+            .lte('date', toDate)
+            .limit(1000),
+          supabase.from('invoices').select('*').eq('org_id', org.id).limit(1000),
         ]);
+        if (apptRes.error) throw apptRes.error;
+        if (invRes.error) throw invRes.error;
         if (!active) return;
-        setAppointments(apptSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Appointment)));
-        setInvoices(invSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Invoice)));
+        setAppointments((apptRes.data ?? []).map((r) => mapAppointment(r)));
+        setInvoices((invRes.data ?? []).map((r) => mapInvoice(r)));
       } finally {
         if (active) setLoading(false);
       }
@@ -40,7 +48,7 @@ function ClinicReportsContent({ org }: { org: Organization }) {
     return () => {
       active = false;
     };
-  }, [org.id]);
+  }, [org.id, fromDate, toDate]);
 
   const metrics = useMemo(() => {
     const scopedAppts = appointments.filter((a) => a.date >= fromDate && a.date <= toDate);
