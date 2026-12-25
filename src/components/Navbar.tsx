@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { BrandLogo } from './BrandLogo';
 
 export function Navbar() {
   const { user, profile, portalMode, organizations, isPlatformAdmin, logout } = useAuth();
@@ -68,15 +69,9 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur no-print">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Brand wordmark */}
-        <Link
-          to={brandTarget}
-          className="font-display text-xl font-bold tracking-tight text-foreground whitespace-nowrap shrink-0 inline-flex items-center gap-0.5"
-        >
-          <span>GetMy</span>
-          <span className="rounded-md bg-token px-1.5 py-0.5 text-token-foreground leading-none">
-            Doctor
-          </span>
+        {/* Zone 1: Brand logo & wordmark */}
+        <Link to={brandTarget} className="whitespace-nowrap shrink-0">
+          <BrandLogo size="md" />
         </Link>
 
         {/* Zone 2: Perspective-isolated single-line navigation links */}

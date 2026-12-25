@@ -11,6 +11,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { saveOrgSignupDraft, useAuth, type PortalMode } from '../context/AuthContext';
+import { BrandLogo } from '../components/BrandLogo';
 
 type AuthTab = 'signin' | 'signup';
 
@@ -179,12 +180,7 @@ export function SignInPage() {
       <div className="bg-hero min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 sm:px-6 py-12">
         <div className="max-w-4xl w-full space-y-8">
           <div className="text-center max-w-xl mx-auto space-y-3">
-            <div className="inline-flex items-center gap-1.5 font-display text-lg font-bold text-foreground">
-              <span>GetMy</span>
-              <span className="rounded-md bg-token px-1.5 py-0.5 text-token-foreground text-xs leading-none">
-                Doctor
-              </span>
-            </div>
+            <BrandLogo size="lg" className="justify-center" />
             <h1
               className="font-display text-3xl sm:text-4xl font-bold text-foreground tracking-tight"
               style={{ textWrap: 'balance' }}
