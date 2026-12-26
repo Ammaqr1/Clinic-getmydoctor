@@ -5,6 +5,7 @@ import {
   BarChart3,
   Building2,
   CalendarClock,
+  ChevronDown,
   ClipboardList,
   MessageSquare,
   PanelLeftClose,
@@ -18,13 +19,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from './ui/select';
 import {
   Sidebar,
   SidebarContent,
@@ -105,21 +99,22 @@ function ClinicSidebarBody({
                   Organization
                 </p>
                 {organizations.length > 1 ? (
-                  <Select value={activeOrg.id} onValueChange={setSelectedOrgId}>
-                    <SelectTrigger
+                  <div className="relative mt-1.5">
+                    <select
+                      aria-label="Select organization"
                       title={activeOrg.name}
-                      className="mt-1.5 h-8 w-full max-w-full overflow-hidden text-xs font-medium bg-sidebar-accent border-sidebar-border text-sidebar-foreground focus:ring-sidebar-primary [&>span]:truncate [&>span]:min-w-0 [&>span]:block [&>span]:text-left"
+                      value={activeOrg.id}
+                      onChange={(e) => setSelectedOrgId(e.target.value)}
+                      className="w-full h-8 appearance-none rounded-xl border border-sidebar-border bg-sidebar-accent pl-2.5 pr-7 text-xs font-medium text-sidebar-foreground truncate focus:outline-none focus:ring-2 focus:ring-sidebar-primary cursor-pointer"
                     >
-                      <SelectValue placeholder="Select organization" />
-                    </SelectTrigger>
-                    <SelectContent className="max-w-[260px]">
                       {organizations.map((o) => (
-                        <SelectItem key={o.id} value={o.id} title={o.name}>
-                          <span className="block truncate max-w-[210px]">{o.name}</span>
-                        </SelectItem>
+                        <option key={o.id} value={o.id} className="bg-card text-foreground">
+                          {o.name}
+                        </option>
                       ))}
-                    </SelectContent>
-                  </Select>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-sidebar-foreground/60 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                  </div>
                 ) : (
                   <p className="font-display text-base font-semibold text-sidebar-foreground truncate mt-0.5">
                     {activeOrg.name}
@@ -162,30 +157,22 @@ function ClinicSidebarBody({
                     </Link>
                   )}
                 </div>
-                <Select
-                  value={activeClinic?.id || ''}
-                  onValueChange={setSelectedClinicId}
-                >
-                  <SelectTrigger
+                <div className="relative">
+                  <select
+                    aria-label="Active location"
                     title={activeClinic ? `${activeClinic.name} (${activeClinic.city})` : undefined}
-                    className="h-8 w-full max-w-full overflow-hidden text-xs font-medium bg-sidebar-accent border-sidebar-border text-sidebar-foreground focus:ring-sidebar-primary [&>span]:truncate [&>span]:min-w-0 [&>span]:block [&>span]:text-left"
+                    value={activeClinic?.id || ''}
+                    onChange={(e) => setSelectedClinicId(e.target.value)}
+                    className="w-full h-8 appearance-none rounded-xl border border-sidebar-border bg-sidebar-accent pl-2.5 pr-7 text-xs font-medium text-sidebar-foreground truncate focus:outline-none focus:ring-2 focus:ring-sidebar-primary cursor-pointer"
                   >
-                    <SelectValue placeholder="Select location" />
-                  </SelectTrigger>
-                  <SelectContent className="max-w-[260px]">
                     {scopedClinics.map((c) => (
-                      <SelectItem
-                        key={c.id}
-                        value={c.id}
-                        title={`${c.name} (${c.city})`}
-                      >
-                        <span className="block truncate max-w-[210px]">
-                          {c.name} ({c.city})
-                        </span>
-                      </SelectItem>
+                      <option key={c.id} value={c.id} className="bg-card text-foreground">
+                        {c.name} ({c.city})
+                      </option>
                     ))}
-                  </SelectContent>
-                </Select>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-sidebar-foreground/60 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
             )}
           </div>
