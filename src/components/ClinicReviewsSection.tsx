@@ -23,20 +23,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Textarea } from './ui/textarea';
 import type { Clinic, ClinicReview } from '../types/clinicq';
 
-interface GoogleReviewItem {
-  rating: number;
-  text: string;
-  relativeTime: string;
-  authorName: string;
-  authorUri?: string;
-  authorPhotoUri?: string;
-}
-
-interface GooglePlaceReviewsState {
+interface GooglePlaceRatingState {
+  loading: boolean;
+  errorMsg: string;
   rating?: number;
   userRatingCount?: number;
   googleMapsUri?: string;
-  reviews: GoogleReviewItem[];
 }
 
 function StarRow({
@@ -73,65 +65,62 @@ function isMissingTableError(err: unknown): boolean {
   );
 }
 
-function GoogleReviewsLivePanel({
-  clinic,
-  onSummaryLoaded,
+function GooglePlaceRatingFetcher({
+  placeId,
+  onChange,
 }: {
-  clinic: Clinic;
-  onSummaryLoaded?: (summary: { rating?: number; count?: number }) => void;
+  placeId: string;
+  onChange: (next: GooglePlaceRatingState) => void;
 }) {
   const placesLib = useMapsLibrary('places');
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [data, setData] = useState<GooglePlaceReviewsState | null>(null);
 
   useEffect(() => {
-    if (!clinic.placeId || !placesLib) return;
+    if (!placeId || !placesLib) return;
     let cancelled = false;
-    setLoading(true);
-    setErrorMsg('');
+    onChange({ loading: true, errorMsg: '' });
 
-    const place = new placesLib.Place({ id: clinic.placeId });
+    const place = new placesLib.Place({ id: placeId });
     place
       .fetchFields({
-        fields: ['displayName', 'rating', 'userRatingCount', 'reviews', 'googleMapsURI'],
+        fields: ['displayName', 'rating', 'userRatingCount', 'googleMapsURI'],
       })
       .then(() => {
         if (cancelled) return;
-        const rawReviews = place.reviews ?? [];
-        const mapped: GoogleReviewItem[] = rawReviews.map((r) => ({
-          rating: typeof r.rating === 'number' ? r.rating : 0,
-          text: r.text || '',
-          relativeTime: r.relativePublishTimeDescription || '',
-          authorName: r.authorAttribution?.displayName || 'Google User',
-          authorUri: r.authorAttribution?.uri || undefined,
-          authorPhotoUri: r.authorAttribution?.photoURI || undefined,
-        }));
-        const next: GooglePlaceReviewsState = {
+        onChange({
+          loading: false,
+          errorMsg: '',
           rating: typeof place.rating === 'number' ? place.rating : undefined,
           userRatingCount:
             typeof place.userRatingCount === 'number' ? place.userRatingCount : undefined,
           googleMapsUri: place.googleMapsURI || undefined,
-          reviews: mapped,
-        };
-        setData(next);
-        onSummaryLoaded?.({ rating: next.rating, count: next.userRatingCount });
+        });
       })
       .catch((err) => {
         if (cancelled) return;
         isQuotaError(err);
-        setErrorMsg('Unable to load live Google reviews right now. You can still view them on Google Maps.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        onChange({
+          loading: false,
+          errorMsg:
+            'Unable to load the live Google rating right now. You can still view it on Google Maps.',
+        });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [clinic.placeId, placesLib, onSummaryLoaded]);
+  }, [placeId, placesLib, onChange]);
 
-  const mapsLink = data?.googleMapsUri || buildGoogleMapsDirectionsUrl(clinic);
+  return null;
+}
+
+function GoogleRatingCard({
+  clinic,
+  state,
+}: {
+  clinic: Clinic;
+  state: GooglePlaceRatingState;
+}) {
+  const mapsLink = state.googleMapsUri || buildGoogleMapsDirectionsUrl(clinic);
 
   if (!clinic.placeId) {
     return (
@@ -142,7 +131,7 @@ function GoogleReviewsLivePanel({
           </p>
           <p className="text-xs text-muted-foreground max-w-xl">
             Clinic admins can link this clinic&apos;s Google Maps listing in Clinic Settings to
-            show live Google ratings and reviews here.
+            show the live overall Google rating and total review count here.
           </p>
         </div>
         <Button asChild variant="outline" size="sm" className="shrink-0">
@@ -155,22 +144,22 @@ function GoogleReviewsLivePanel({
     );
   }
 
-  if (loading) {
+  if (state.loading) {
     return (
       <Card className="p-8 flex items-center justify-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="w-4 h-4 animate-spin text-primary" />
-        Loading live reviews from Google Maps...
+        Loading live rating from Google Maps...
       </Card>
     );
   }
 
-  if (errorMsg) {
+  if (state.errorMsg) {
     return (
       <Card className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <p className="text-xs text-muted-foreground">{errorMsg}</p>
+        <p className="text-xs text-muted-foreground">{state.errorMsg}</p>
         <Button asChild variant="outline" size="sm" className="shrink-0">
           <a href={mapsLink} target="_blank" rel="noopener noreferrer">
-            Open Google Reviews
+            Open Google Maps
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </Button>
@@ -179,25 +168,29 @@ function GoogleReviewsLivePanel({
   }
 
   return (
-    <div className="space-y-5">
-      <Card className="p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+    <Card className="p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          {typeof data?.rating === 'number' ? (
+          {typeof state.rating === 'number' ? (
             <>
-              <div className="text-3xl font-display font-bold font-mono tabular-nums text-foreground">
-                {data.rating.toFixed(1)}
+              <div className="text-4xl font-display font-bold font-mono tabular-nums text-foreground">
+                {state.rating.toFixed(1)}
               </div>
               <div className="space-y-1">
-                <StarRow rating={data.rating} size="md" />
+                <StarRow rating={state.rating} size="md" />
                 <p className="text-xs text-muted-foreground">
-                  {typeof data.userRatingCount === 'number'
-                    ? `${data.userRatingCount.toLocaleString('en-IN')} reviews on Google Maps`
-                    : 'Live rating from Google Maps'}
+                  {typeof state.userRatingCount === 'number'
+                    ? `${state.userRatingCount.toLocaleString('en-IN')} ${
+                        state.userRatingCount === 1 ? 'review' : 'reviews'
+                      } on Google Maps`
+                    : 'Overall rating on Google Maps'}
                 </p>
               </div>
             </>
           ) : (
-            <p className="text-sm text-muted-foreground">No Google ratings found for this place yet.</p>
+            <p className="text-sm text-muted-foreground">
+              No Google rating found for this listing yet.
+            </p>
           )}
         </div>
 
@@ -207,69 +200,18 @@ function GoogleReviewsLivePanel({
           </span>
           <Button asChild variant="outline" size="sm">
             <a href={mapsLink} target="_blank" rel="noopener noreferrer">
-              Write / See All on Google
+              Read / Write on Google Maps
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </Button>
         </div>
-      </Card>
+      </div>
 
-      {data && data.reviews.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {data.reviews.map((rev, idx) => (
-            <Card key={`${rev.authorName}-${idx}`} className="p-5 space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  {rev.authorPhotoUri ? (
-                    <img
-                      src={rev.authorPhotoUri}
-                      alt={rev.authorName}
-                      referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-full object-cover border border-border shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-secondary text-secondary-foreground font-semibold text-xs flex items-center justify-center shrink-0">
-                      {rev.authorName.charAt(0).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    {rev.authorUri ? (
-                      <a
-                        href={rev.authorUri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm font-semibold text-foreground hover:text-primary hover:underline truncate block"
-                      >
-                        {rev.authorName}
-                      </a>
-                    ) : (
-                      <p className="text-sm font-semibold text-foreground truncate">
-                        {rev.authorName}
-                      </p>
-                    )}
-                    {rev.relativeTime && (
-                      <p className="text-[11px] text-muted-foreground">{rev.relativeTime}</p>
-                    )}
-                  </div>
-                </div>
-                <StarRow rating={rev.rating} />
-              </div>
-              {rev.text ? (
-                <p className="text-sm text-foreground/90 leading-relaxed whitespace-pre-line">
-                  {rev.text}
-                </p>
-              ) : (
-                <p className="text-xs italic text-muted-foreground">Rating submitted without text.</p>
-              )}
-            </Card>
-          ))}
-        </div>
-      ) : (
-        <Card className="p-6 text-center text-sm text-muted-foreground">
-          No written Google reviews returned yet for this listing.
-        </Card>
-      )}
-    </div>
+      <p className="text-xs text-muted-foreground border-t border-border pt-3">
+        Showing overall Google rating and total review count only. Individual reviews are available
+        directly on Google Maps.
+      </p>
+    </Card>
   );
 }
 
@@ -279,7 +221,13 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
   const [loadingReviews, setLoadingReviews] = useState(true);
   const [tableMissing, setTableMissing] = useState(false);
 
-  const [googleSummary, setGoogleSummary] = useState<{ rating?: number; count?: number }>({});
+  const [googleState, setGoogleState] = useState<GooglePlaceRatingState>({
+    loading: false,
+    errorMsg: '',
+  });
+  const handleGoogleStateChange = useCallback((next: GooglePlaceRatingState) => {
+    setGoogleState(next);
+  }, []);
 
   const [formOpen, setFormOpen] = useState(false);
   const [draftRating, setDraftRating] = useState(5);
@@ -418,8 +366,26 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
 
   const mapsFallbackUrl = buildGoogleMapsDirectionsUrl(clinic);
 
+  const mapsAvailable = hasGoogleMapsKey();
+  const googleMapsLink = googleState.googleMapsUri || mapsFallbackUrl;
+  const googleTabLabel =
+    typeof googleState.rating === 'number'
+      ? `Google Rating (${googleState.rating.toFixed(1)}★${
+          typeof googleState.userRatingCount === 'number'
+            ? ` · ${googleState.userRatingCount.toLocaleString('en-IN')}`
+            : ''
+        })`
+      : 'Google Rating';
+
   return (
     <section className="space-y-5 pt-4 border-t border-border">
+      {mapsAvailable && clinic.placeId && (
+        <GooglePlaceRatingFetcher
+          placeId={clinic.placeId}
+          onChange={handleGoogleStateChange}
+        />
+      )}
+
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-1">
@@ -429,7 +395,7 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
             Reviews &amp; Ratings
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
-            Compare verified GetMyDoctor patient experiences with live Google Maps reviews.
+            Compare verified GetMyDoctor patient experiences with the live Google Maps rating.
           </p>
         </div>
 
@@ -450,17 +416,45 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
         </Button>
       </div>
 
+      {typeof googleState.rating === 'number' && (
+        <Card className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="text-2xl font-display font-bold font-mono tabular-nums text-foreground">
+              {googleState.rating.toFixed(1)}
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <StarRow rating={googleState.rating} size="sm" />
+                <span className="text-xs font-semibold text-foreground">Google Maps</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {typeof googleState.userRatingCount === 'number'
+                  ? `${googleState.userRatingCount.toLocaleString('en-IN')} ${
+                      googleState.userRatingCount === 1 ? 'review' : 'reviews'
+                    }`
+                  : 'Overall rating'}
+              </p>
+            </div>
+          </div>
+
+          <a
+            href={googleMapsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          >
+            View on Google Maps
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </Card>
+      )}
+
       <Tabs defaultValue="patient" className="space-y-5">
         <TabsList>
           <TabsTrigger value="patient">
             Patient Reviews ({stats.count})
           </TabsTrigger>
-          <TabsTrigger value="google">
-            Google Reviews
-            {typeof googleSummary.rating === 'number'
-              ? ` (${googleSummary.rating.toFixed(1)}★)`
-              : ''}
-          </TabsTrigger>
+          <TabsTrigger value="google">{googleTabLabel}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="patient" className="space-y-5">
@@ -648,17 +642,17 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
         </TabsContent>
 
         <TabsContent value="google">
-          {hasGoogleMapsKey() ? (
-            <GoogleReviewsLivePanel clinic={clinic} onSummaryLoaded={setGoogleSummary} />
+          {mapsAvailable ? (
+            <GoogleRatingCard clinic={clinic} state={googleState} />
           ) : (
             <Card className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <p className="text-xs text-muted-foreground">
-                Live Google Reviews require <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
+                Live Google ratings require <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
                 to be configured. You can still view or add reviews directly on Google Maps.
               </p>
               <Button asChild variant="outline" size="sm" className="shrink-0">
                 <a href={mapsFallbackUrl} target="_blank" rel="noopener noreferrer">
-                  Open Google Reviews
+                  Open Google Maps
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </Button>

@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, UserPlus } from 'lucide-react';
+import { toast } from 'sonner';
 import { supabase } from '../../lib/supabase';
 import { camelize } from '../../lib/mappers';
 import { formatDateTimeIST, logAuditEvent, makeId } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
 import { Button } from '../../components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '../../components/ui/dialog';
+import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
 import {
   Select,
   SelectContent,
@@ -32,10 +44,11 @@ function ClinicStaffContent({ org }: { org: Organization }) {
   const [logPageSize, setLogPageSize] = useState<number>(10);
   const [logTotalCount, setLogTotalCount] = useState(0);
 
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<UserRole>('receptionist');
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
+  const [inviteError, setInviteError] = useState('');
 
   const loadMembers = useCallback(async () => {
     const memRes = await supabase
@@ -96,7 +109,7 @@ function ClinicStaffContent({ org }: { org: Organization }) {
     const cleanEmail = inviteEmail.trim().toLowerCase();
     if (!cleanEmail) return;
     setBusy(true);
-    setMsg('');
+    setInviteError('');
     try {
       const memId = makeId('mem');
       // Access is linked automatically when this email signs in (database trigger).
@@ -120,7 +133,9 @@ function ClinicStaffContent({ org }: { org: Organization }) {
         summary: `Invited ${cleanEmail} as ${inviteRole}`,
       });
       setInviteEmail('');
-      setMsg(
+      setInviteRole('receptionist');
+      setInviteOpen(false);
+      toast.success(
         `Invited ${cleanEmail} as ${inviteRole}. They will receive access automatically when they sign in with Google.`
       );
       await loadMembers();
@@ -130,7 +145,9 @@ function ClinicStaffContent({ org }: { org: Organization }) {
         setLogPage(1);
       }
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Unable to invite staff.');
+      const text = err instanceof Error ? err.message : 'Unable to invite staff.';
+      setInviteError(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -142,7 +159,7 @@ function ClinicStaffContent({ org }: { org: Organization }) {
       .update({ is_active: !m.isActive })
       .eq('id', m.id);
     if (error) {
-      setMsg(error.message);
+      toast.error(error.message);
       return;
     }
     await logAuditEvent({
@@ -152,6 +169,7 @@ function ClinicStaffContent({ org }: { org: Organization }) {
       entityId: m.id,
       summary: `${m.isActive ? 'Deactivated' : 'Activated'} ${m.email}`,
     });
+    toast.success(`${m.isActive ? 'Deactivated' : 'Reactivated'} ${m.email}.`);
     await loadMembers();
     if (logPage === 1) {
       await loadLogs(1, logPageSize);
@@ -162,52 +180,88 @@ function ClinicStaffContent({ org }: { org: Organization }) {
 
   return (
     <div className="space-y-6">
-      <form
-        onSubmit={handleInvite}
-        className="bg-card border border-border rounded-2xl p-6 space-y-4 shadow-soft"
-      >
-        <h2 className="font-display text-base font-bold text-foreground">
-          Invite Organization Staff
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <input
-            type="email"
-            required
-            value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)}
-            placeholder="staff@clinic.in"
-            className="sm:col-span-2 px-3 py-2 text-sm bg-background border border-input rounded-xl"
-          />
-          <select
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value as UserRole)}
-            className="px-3 py-2 text-sm bg-background border border-input rounded-xl"
-          >
-            <option value="receptionist">Receptionist</option>
-            <option value="doctor">Doctor</option>
-            <option value="admin">Clinic Admin</option>
-          </select>
-        </div>
-        {msg && (
-          <p className="text-xs font-medium text-secondary-foreground bg-secondary border border-border rounded-xl p-3">
-            {msg}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={busy}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 cursor-pointer"
-        >
-          <UserPlus className="w-3.5 h-3.5" />
-          Send Staff Invite
-        </button>
-      </form>
-
       <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-soft">
-        <div className="p-4 bg-muted border-b border-border">
+        <div className="p-4 bg-muted border-b border-border flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-foreground">
             Team Members ({members.length})
           </h3>
+
+          <Dialog
+            open={inviteOpen}
+            onOpenChange={(open) => {
+              setInviteOpen(open);
+              if (!open) setInviteError('');
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button type="button" size="sm">
+                <UserPlus className="w-3.5 h-3.5" />
+                Invite Staff
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Invite Organization Staff</DialogTitle>
+                <DialogDescription>
+                  They will receive access automatically when they sign in with Google using this
+                  email address.
+                </DialogDescription>
+              </DialogHeader>
+
+              <form onSubmit={handleInvite} className="space-y-4 pt-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="invite-email">Email Address *</Label>
+                  <Input
+                    id="invite-email"
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="staff@clinic.in"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="invite-role">Role</Label>
+                  <Select
+                    value={inviteRole}
+                    onValueChange={(v) => setInviteRole(v as UserRole)}
+                  >
+                    <SelectTrigger id="invite-role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="receptionist">Receptionist</SelectItem>
+                      <SelectItem value="doctor">Doctor</SelectItem>
+                      <SelectItem value="admin">Clinic Admin</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {inviteError && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-xl p-2.5">
+                    {inviteError}
+                  </p>
+                )}
+
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setInviteOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={busy}>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {busy ? 'Sending...' : 'Send Staff Invite'}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
         </div>
         <div className="overflow-x-auto">
           <Table className="min-w-[620px]">
