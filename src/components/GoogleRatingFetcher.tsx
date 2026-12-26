@@ -83,10 +83,12 @@ function InnerGoogleRatingsBatch({
         .catch((err) => {
           if (!mountedRef.current) return;
           isQuotaError(err);
+          const detail = err instanceof Error ? err.message : '';
           onResult(placeId, {
             loading: false,
-            errorMsg:
-              'Unable to load the live Google rating right now. You can still view it on Google Maps.',
+            errorMsg: detail
+              ? `Unable to load Google rating/photos: ${detail}`
+              : 'Unable to load the live Google rating right now. You can still view it on Google Maps.',
           });
         });
     }

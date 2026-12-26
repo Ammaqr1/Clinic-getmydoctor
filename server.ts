@@ -47,6 +47,7 @@ async function resolveGoogleMapsLink(inputUrl: string): Promise<{
   finalUrl: string;
   title?: string;
   description?: string;
+  placeId?: string;
   extractedLat?: number;
   extractedLng?: number;
 }> {
@@ -56,17 +57,19 @@ async function resolveGoogleMapsLink(inputUrl: string): Promise<{
   }
 
   let finalRes: Response | null = null;
-  for (let hop = 0; hop < 6; hop++) {
+  for (let hop = 0; hop < 8; hop++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 7000);
     try {
       const res = await fetch(current.toString(), {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; GetMyDoctor/1.0)',
-          Accept: 'text/html,application/xhtml+xml,*/*',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-IN,en;q=0.9',
         },
       });
       clearTimeout(timer);
@@ -98,22 +101,63 @@ async function resolveGoogleMapsLink(inputUrl: string): Promise<{
   const finalUrl = current.toString();
   let title: string | undefined;
   let description: string | undefined;
+  let placeId: string | undefined =
+    current.searchParams.get('query_place_id') ||
+    current.searchParams.get('place_id') ||
+    undefined;
   let extractedLat: number | undefined;
   let extractedLng: number | undefined;
+
+  // Try extracting coords directly from the expanded URL first
+  const decodedFinal = (() => {
+    try {
+      return decodeURIComponent(finalUrl);
+    } catch {
+      return finalUrl;
+    }
+  })();
+  const pinInFinal = decodedFinal.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  if (pinInFinal) {
+    extractedLat = Number(pinInFinal[1]);
+    extractedLng = Number(pinInFinal[2]);
+  } else {
+    const atInFinal = decodedFinal.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (atInFinal) {
+      extractedLat = Number(atInFinal[1]);
+      extractedLng = Number(atInFinal[2]);
+    }
+  }
 
   if (finalRes && finalRes.ok) {
     const ctype = finalRes.headers.get('content-type') || '';
     if (ctype.includes('text/html')) {
-      const html = (await finalRes.text()).slice(0, 80000);
+      const html = (await finalRes.text()).slice(0, 250000);
       title = extractMetaTag(html, 'og:title');
+      if (!title) {
+        const titleTag = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+        if (titleTag?.[1]) title = decodeHtmlEntities(titleTag[1].trim());
+      }
       description = extractMetaTag(html, 'og:description');
 
       const ogUrl = extractMetaTag(html, 'og:url');
-      if (ogUrl && isAllowedGoogleHost(new URL(ogUrl).hostname)) {
-        const pinInOg = ogUrl.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
-        if (pinInOg) {
-          extractedLat = Number(pinInOg[1]);
-          extractedLng = Number(pinInOg[2]);
+      if (ogUrl) {
+        try {
+          const parsedOg = new URL(ogUrl);
+          if (isAllowedGoogleHost(parsedOg.hostname)) {
+            if (!placeId) {
+              placeId =
+                parsedOg.searchParams.get('query_place_id') ||
+                parsedOg.searchParams.get('place_id') ||
+                undefined;
+            }
+            const pinInOg = ogUrl.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+            if (pinInOg) {
+              extractedLat = Number(pinInOg[1]);
+              extractedLng = Number(pinInOg[2]);
+            }
+          }
+        } catch {
+          // ignore malformed og:url
         }
       }
 
@@ -126,11 +170,24 @@ async function resolveGoogleMapsLink(inputUrl: string): Promise<{
       }
 
       if (extractedLat === undefined || extractedLng === undefined) {
+        const llMatch = html.match(/[?&]ll=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i);
+        if (llMatch) {
+          extractedLat = Number(llMatch[1]);
+          extractedLng = Number(llMatch[2]);
+        }
+      }
+
+      if (extractedLat === undefined || extractedLng === undefined) {
         const dataMatch = html.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
         if (dataMatch) {
           extractedLat = Number(dataMatch[1]);
           extractedLng = Number(dataMatch[2]);
         }
+      }
+
+      if (!placeId) {
+        const pidMatch = html.match(/query_place_id=([A-Za-z0-9_-]{10,})/);
+        if (pidMatch?.[1]) placeId = pidMatch[1];
       }
     }
   }
@@ -139,6 +196,7 @@ async function resolveGoogleMapsLink(inputUrl: string): Promise<{
     finalUrl,
     title,
     description,
+    placeId,
     extractedLat,
     extractedLng,
   };

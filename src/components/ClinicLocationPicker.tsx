@@ -231,9 +231,51 @@ function ClinicLocationPickerCore({
       lat?: number;
       lng?: number;
       cleanUrl: string;
-    }): Promise<boolean> => {
-      if (!placesLib) return false;
+    }): Promise<{ matched: boolean; errorDetail?: string }> => {
+      if (!placesLib) {
+        return { matched: false, errorDetail: 'Google Places library is still loading. Try again in a moment.' };
+      }
 
+      let lastError: string | undefined;
+      const recordErr = (err: unknown) => {
+        isQuotaError(err);
+        const msg = err instanceof Error ? err.message : String(err ?? '');
+        if (msg) lastError = msg;
+      };
+
+      const applyMatch = (match: google.maps.places.Place): boolean => {
+        const finalLat =
+          typeof opts.lat === 'number' ? opts.lat : match.location?.lat();
+        const finalLng =
+          typeof opts.lng === 'number' ? opts.lng : match.location?.lng();
+
+        if (typeof finalLat !== 'number' || typeof finalLng !== 'number') {
+          return false;
+        }
+
+        const { city, area } = extractAddressParts(match.addressComponents);
+        onChange({
+          mapUrl:
+            opts.cleanUrl ||
+            match.googleMapsURI ||
+            buildGoogleMapsUrlFromCoords(finalLat, finalLng, match.id || undefined),
+          latitude: finalLat,
+          longitude: finalLng,
+          placeId: match.id || undefined,
+        });
+        onAddressAutofill?.({
+          name: match.displayName || undefined,
+          address: match.formattedAddress || undefined,
+          city,
+          area,
+        });
+        setLinkStatus({
+          text: `Extracted ${match.displayName || 'clinic location'} (${finalLat.toFixed(5)}, ${finalLng.toFixed(5)}) and filled address details.`,
+        });
+        return true;
+      };
+
+      // 1. Direct lookup by Place ID
       if (opts.placeId) {
         try {
           const place = new placesLib.Place({ id: opts.placeId });
@@ -242,70 +284,78 @@ function ClinicLocationPickerCore({
             lat: opts.lat,
             lng: opts.lng,
           });
-          return true;
+          return { matched: true };
         } catch (err) {
-          isQuotaError(err);
+          recordErr(err);
         }
       }
 
+      // 2. Text search using place name / title (with optional lat/lng bias)
+      const fields = [
+        'id',
+        'displayName',
+        'formattedAddress',
+        'location',
+        'addressComponents',
+        'googleMapsURI',
+      ];
       if (opts.queryText) {
         try {
           const searchReq: google.maps.places.SearchByTextRequest = {
             textQuery: opts.queryText,
-            fields: [
-              'id',
-              'displayName',
-              'formattedAddress',
-              'location',
-              'addressComponents',
-              'googleMapsURI',
-            ],
+            fields,
             maxResultCount: 1,
-            region: 'IN',
           };
           if (typeof opts.lat === 'number' && typeof opts.lng === 'number') {
             searchReq.locationBias = {
               center: { lat: opts.lat, lng: opts.lng },
               radius: 1500,
             };
+          } else {
+            searchReq.region = 'IN';
           }
           const { places } = await placesLib.Place.searchByText(searchReq);
-          const match = places?.[0];
-          if (match) {
-            const finalLat =
-              typeof opts.lat === 'number' ? opts.lat : match.location?.lat();
-            const finalLng =
-              typeof opts.lng === 'number' ? opts.lng : match.location?.lng();
-
-            if (typeof finalLat === 'number' && typeof finalLng === 'number') {
-              const { city, area } = extractAddressParts(match.addressComponents);
-              onChange({
-                mapUrl:
-                  opts.cleanUrl ||
-                  match.googleMapsURI ||
-                  buildGoogleMapsUrlFromCoords(finalLat, finalLng, match.id || undefined),
-                latitude: finalLat,
-                longitude: finalLng,
-                placeId: match.id || undefined,
-              });
-              onAddressAutofill?.({
-                name: match.displayName || undefined,
-                address: match.formattedAddress || undefined,
-                city,
-                area,
-              });
-              setLinkStatus({
-                text: `Extracted ${match.displayName || 'clinic location'} (${finalLat.toFixed(5)}, ${finalLng.toFixed(5)}) and filled address details.`,
-              });
-              return true;
-            }
+          if (places?.[0] && applyMatch(places[0])) {
+            return { matched: true };
           }
         } catch (err) {
-          isQuotaError(err);
+          recordErr(err);
         }
       }
 
-      return false;
+      // 3. Nearby search fallback when we have coordinates but no Place ID yet
+      if (typeof opts.lat === 'number' && typeof opts.lng === 'number') {
+        try {
+          const { places: medicalPlaces } = await placesLib.Place.searchNearby({
+            fields,
+            locationRestriction: {
+              center: { lat: opts.lat, lng: opts.lng },
+              radius: 120,
+            },
+            includedTypes: ['medical_clinic', 'hospital', 'doctor', 'dental_clinic'],
+            maxResultCount: 1,
+          });
+          if (medicalPlaces?.[0] && applyMatch(medicalPlaces[0])) {
+            return { matched: true };
+          }
+
+          const { places: anyPlaces } = await placesLib.Place.searchNearby({
+            fields,
+            locationRestriction: {
+              center: { lat: opts.lat, lng: opts.lng },
+              radius: 80,
+            },
+            maxResultCount: 1,
+          });
+          if (anyPlaces?.[0] && applyMatch(anyPlaces[0])) {
+            return { matched: true };
+          }
+        } catch (err) {
+          recordErr(err);
+        }
+      }
+
+      return { matched: false, errorDetail: lastError };
     },
     [placesLib, applyFetchedPlace, onChange, onAddressAutofill]
   );
@@ -330,6 +380,8 @@ function ClinicLocationPickerCore({
       }
 
       let resolvedTitle: string | undefined;
+      let resolvedPlaceId: string | undefined = parsed.placeId;
+      let resolveError: string | undefined;
       let cleanUrl = parsed.cleanUrl || raw;
 
       // Expand short links (maps.app.goo.gl, goo.gl/maps, g.co, share.google) via backend endpoint
@@ -342,6 +394,7 @@ function ClinicLocationPickerCore({
             ok?: boolean;
             finalUrl?: string;
             title?: string;
+            placeId?: string;
             extractedLat?: number;
             extractedLng?: number;
             error?: string;
@@ -353,7 +406,11 @@ function ClinicLocationPickerCore({
               const reparsed = parseGoogleMapsUrl(data.finalUrl);
               if (reparsed.isValidGoogleUrl && !reparsed.isShortLink) {
                 parsed = reparsed;
+                cleanUrl = reparsed.cleanUrl || data.finalUrl;
               }
+            }
+            if (data.placeId && !resolvedPlaceId) {
+              resolvedPlaceId = data.placeId;
             }
             if (
               typeof parsed.lat !== 'number' &&
@@ -366,15 +423,24 @@ function ClinicLocationPickerCore({
                 lng: data.extractedLng,
               };
             }
-            if (data.title && !data.title.toLowerCase().includes('google maps')) {
-              resolvedTitle = data.title.replace(/\s*·\s*Google Maps$/i, '').trim();
+            if (data.title) {
+              const stripped = data.title
+                .replace(/\s*[·\-|]\s*Google Maps$/i, '')
+                .replace(/\s*·\s*\d+(\.\d+)?\s*★.*$/i, '')
+                .trim();
+              if (stripped && stripped.toLowerCase() !== 'google maps') {
+                resolvedTitle = stripped;
+              }
             }
+          } else if (data.error) {
+            resolveError = data.error;
           }
-        } catch {
-          // Fall through to clean guidance below if short link expansion failed
+        } catch (err) {
+          resolveError = err instanceof Error ? err.message : 'Short-link expansion failed.';
         }
       }
 
+      const finalPlaceId = parsed.placeId || resolvedPlaceId;
       const hasParsedCoords =
         typeof parsed.lat === 'number' && typeof parsed.lng === 'number';
       const queryText = parsed.placeQuery || resolvedTitle;
@@ -382,24 +448,32 @@ function ClinicLocationPickerCore({
       // Apply coordinates right away if available
       if (hasParsedCoords) {
         onChange({
-          ...value,
-          mapUrl: parsed.cleanUrl || raw,
+          mapUrl: cleanUrl,
           latitude: parsed.lat,
           longitude: parsed.lng,
-          placeId: parsed.placeId || value.placeId,
+          placeId: finalPlaceId,
         });
       }
 
-      // Enrich address/city/area/placeId using Places API (or find coords from place query)
-      if (placesLib && (parsed.placeId || queryText)) {
-        const enriched = await lookupPlaceDetails({
+      // Enrich address/city/area/placeId using Places API (works from Place ID, name query, or coordinates!)
+      if (placesLib && (finalPlaceId || queryText || hasParsedCoords)) {
+        const result = await lookupPlaceDetails({
           queryText,
-          placeId: parsed.placeId,
+          placeId: finalPlaceId,
           lat: parsed.lat,
           lng: parsed.lng,
-          cleanUrl: parsed.cleanUrl || raw,
+          cleanUrl,
         });
-        if (enriched) {
+        if (result.matched) {
+          return;
+        }
+        if (result.errorDetail) {
+          setLinkStatus({
+            text: hasParsedCoords
+              ? `Pinned coordinates (${parsed.lat!.toFixed(5)}, ${parsed.lng!.toFixed(5)}), but Google Places could not load details/photos: ${result.errorDetail}. Check that "Places API (New)" is enabled and allowed for this domain.`
+              : `Could not extract Google Maps details: ${result.errorDetail}. Check that "Places API (New)" is enabled and allowed for this domain.`,
+            isError: true,
+          });
           return;
         }
       }
@@ -409,21 +483,23 @@ function ClinicLocationPickerCore({
           onAddressAutofill?.({ name: queryText });
         }
         setLinkStatus({
-          text: `Extracted coordinates (${parsed.lat!.toFixed(5)}, ${parsed.lng!.toFixed(5)}) from your Google Maps link.`,
+          text: `Extracted coordinates (${parsed.lat!.toFixed(5)}, ${parsed.lng!.toFixed(5)}), but no matching Google Place ID was found for photos/ratings. Try searching the clinic name below.`,
         });
         return;
       }
 
       if (parsed.isShortLink) {
         setLinkStatus({
-          text: 'Saved short link, but coordinates could not be expanded automatically. Search your clinic name below or click the map to drop a pin.',
+          text: `Could not expand this short link automatically${
+            resolveError ? ` (${resolveError})` : ''
+          }. Search your clinic name below to pull details, ratings, and photos.`,
           isError: true,
         });
         return;
       }
 
       setLinkStatus({
-        text: 'Link saved, but no coordinates or place name were found in it. Search your clinic name below or click the map to drop a pin.',
+        text: 'Link saved, but no coordinates or place name were found in it. Search your clinic name below to pull details, ratings, and photos.',
         isError: true,
       });
     } finally {

@@ -225,6 +225,10 @@ export function ClinicCoverPhotoPicker({
                 database.
               </p>
             </>
+          ) : googleState?.errorMsg ? (
+            <p className="text-xs text-destructive rounded-xl bg-destructive/10 border border-destructive/20 p-3">
+              {googleState.errorMsg}
+            </p>
           ) : (
             <p className="text-xs text-muted-foreground rounded-xl bg-card border border-border p-3">
               No Google Maps photos found for this place yet. The clinic card will fall back to a
