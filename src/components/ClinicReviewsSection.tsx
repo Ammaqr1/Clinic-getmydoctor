@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   BadgeCheck,
   ExternalLink,
@@ -12,8 +11,12 @@ import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
 import { formatDateTimeIST, makeId } from '../lib/bookingEngine';
-import { buildGoogleMapsDirectionsUrl, hasGoogleMapsKey, isQuotaError } from '../lib/mapsUtils';
+import { buildGoogleMapsDirectionsUrl, hasGoogleMapsKey } from '../lib/mapsUtils';
 import { useAuth } from '../context/AuthContext';
+import {
+  GooglePlaceRatingsBatchFetcher,
+  type GooglePlaceRatingState,
+} from './GoogleRatingFetcher';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
@@ -22,14 +25,6 @@ import { Progress } from './ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Textarea } from './ui/textarea';
 import type { Clinic, ClinicReview } from '../types/clinicq';
-
-interface GooglePlaceRatingState {
-  loading: boolean;
-  errorMsg: string;
-  rating?: number;
-  userRatingCount?: number;
-  googleMapsUri?: string;
-}
 
 function StarRow({
   rating,
@@ -63,54 +58,6 @@ function isMissingTableError(err: unknown): boolean {
     e.code === 'PGRST205' ||
     Boolean(e.message && e.message.includes('clinic_reviews'))
   );
-}
-
-function GooglePlaceRatingFetcher({
-  placeId,
-  onChange,
-}: {
-  placeId: string;
-  onChange: (next: GooglePlaceRatingState) => void;
-}) {
-  const placesLib = useMapsLibrary('places');
-
-  useEffect(() => {
-    if (!placeId || !placesLib) return;
-    let cancelled = false;
-    onChange({ loading: true, errorMsg: '' });
-
-    const place = new placesLib.Place({ id: placeId });
-    place
-      .fetchFields({
-        fields: ['displayName', 'rating', 'userRatingCount', 'googleMapsURI'],
-      })
-      .then(() => {
-        if (cancelled) return;
-        onChange({
-          loading: false,
-          errorMsg: '',
-          rating: typeof place.rating === 'number' ? place.rating : undefined,
-          userRatingCount:
-            typeof place.userRatingCount === 'number' ? place.userRatingCount : undefined,
-          googleMapsUri: place.googleMapsURI || undefined,
-        });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        isQuotaError(err);
-        onChange({
-          loading: false,
-          errorMsg:
-            'Unable to load the live Google rating right now. You can still view it on Google Maps.',
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [placeId, placesLib, onChange]);
-
-  return null;
 }
 
 function GoogleRatingCard({
@@ -215,19 +162,35 @@ function GoogleRatingCard({
   );
 }
 
-export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
+export function ClinicReviewsSection({
+  clinic,
+  externalGoogleState,
+  onStatsChange,
+}: {
+  clinic: Clinic;
+  externalGoogleState?: GooglePlaceRatingState;
+  onStatsChange?: (stats: { avg: number; count: number }) => void;
+}) {
   const { user, profile, signInWithGoogle } = useAuth();
   const [reviews, setReviews] = useState<ClinicReview[]>([]);
   const [loadingReviews, setLoadingReviews] = useState(true);
   const [tableMissing, setTableMissing] = useState(false);
 
-  const [googleState, setGoogleState] = useState<GooglePlaceRatingState>({
+  const [internalGoogleState, setInternalGoogleState] = useState<GooglePlaceRatingState>({
     loading: false,
     errorMsg: '',
   });
-  const handleGoogleStateChange = useCallback((next: GooglePlaceRatingState) => {
-    setGoogleState(next);
-  }, []);
+  const handleInternalGoogleResult = useCallback(
+    (_placeId: string, next: GooglePlaceRatingState) => {
+      setInternalGoogleState(next);
+    },
+    []
+  );
+  const googleState = externalGoogleState ?? internalGoogleState;
+  const selfPlaceIds = useMemo(
+    () => (!externalGoogleState && clinic.placeId ? [clinic.placeId] : []),
+    [externalGoogleState, clinic.placeId]
+  );
 
   const [formOpen, setFormOpen] = useState(false);
   const [draftRating, setDraftRating] = useState(5);
@@ -286,6 +249,10 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
     });
     return { avg: sum / count, count, buckets };
   }, [reviews]);
+
+  useEffect(() => {
+    onStatsChange?.({ avg: stats.avg, count: stats.count });
+  }, [stats.avg, stats.count, onStatsChange]);
 
   const handleOpenComposer = () => {
     if (myReview) {
@@ -378,11 +345,11 @@ export function ClinicReviewsSection({ clinic }: { clinic: Clinic }) {
       : 'Google Rating';
 
   return (
-    <section className="space-y-5 pt-4 border-t border-border">
-      {mapsAvailable && clinic.placeId && (
-        <GooglePlaceRatingFetcher
-          placeId={clinic.placeId}
-          onChange={handleGoogleStateChange}
+    <section id="reviews" className="space-y-5 pt-4 border-t border-border scroll-mt-24">
+      {selfPlaceIds.length > 0 && (
+        <GooglePlaceRatingsBatchFetcher
+          placeIds={selfPlaceIds}
+          onResult={handleInternalGoogleResult}
         />
       )}
 

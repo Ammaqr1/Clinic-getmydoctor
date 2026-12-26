@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarCheck2, Clock, FileCheck2, MapPin } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -6,6 +6,13 @@ import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { getClinicImage } from '../lib/assets';
 import { BrandLogo } from '../components/BrandLogo';
+import {
+  GooglePlaceRatingsBatchFetcher,
+  GoogleRatingInline,
+  PlatformRatingInline,
+  type GooglePlaceRatingState,
+} from '../components/GoogleRatingFetcher';
+import { fetchClinicReviewSummaries, type ClinicReviewSummary } from '../lib/reviewStats';
 import type { Clinic } from '../types/clinicq';
 
 export function LandingPage() {
@@ -14,6 +21,21 @@ export function LandingPage() {
 
   const [liveClinics, setLiveClinics] = useState<Clinic[]>([]);
   const [loading, setLoading] = useState(true);
+  const [googleRatings, setGoogleRatings] = useState<Record<string, GooglePlaceRatingState>>({});
+  const [platformRatings, setPlatformRatings] = useState<Record<string, ClinicReviewSummary>>({});
+  const handleGoogleRatingResult = useCallback(
+    (placeId: string, state: GooglePlaceRatingState) => {
+      setGoogleRatings((prev) => ({ ...prev, [placeId]: state }));
+    },
+    []
+  );
+  const featuredPlaceIds = useMemo(
+    () =>
+      Array.from(
+        new Set(liveClinics.map((c) => (c.placeId || '').trim()).filter(Boolean))
+      ),
+    [liveClinics]
+  );
 
   useEffect(() => {
     let active = true;
@@ -27,7 +49,11 @@ export function LandingPage() {
           .limit(6);
         if (error) throw error;
         if (active) {
-          setLiveClinics(camelize<Clinic[]>(data ?? []));
+          const loaded = camelize<Clinic[]>(data ?? []);
+          setLiveClinics(loaded);
+          fetchClinicReviewSummaries(loaded.map((c) => c.id)).then((summaries) => {
+            if (active) setPlatformRatings(summaries);
+          });
         }
       } catch (err) {
         console.error('Error loading featured clinics:', err);
@@ -43,6 +69,10 @@ export function LandingPage() {
 
   return (
     <div className="bg-background text-foreground">
+      <GooglePlaceRatingsBatchFetcher
+        placeIds={featuredPlaceIds}
+        onResult={handleGoogleRatingResult}
+      />
       {/* Hero Section */}
       <section className="bg-hero border-b border-border/70">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-14 lg:py-20">
@@ -228,6 +258,27 @@ export function LandingPage() {
                     <h3 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
                       {clinic.name}
                     </h3>
+                    {(platformRatings[clinic.id]?.count ||
+                      (clinic.placeId &&
+                        typeof googleRatings[clinic.placeId]?.rating === 'number')) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        {platformRatings[clinic.id]?.count > 0 && (
+                          <PlatformRatingInline
+                            avg={platformRatings[clinic.id].avg}
+                            count={platformRatings[clinic.id].count}
+                            showLabel
+                          />
+                        )}
+                        {clinic.placeId &&
+                          typeof googleRatings[clinic.placeId]?.rating === 'number' && (
+                            <GoogleRatingInline
+                              rating={googleRatings[clinic.placeId].rating}
+                              userRatingCount={googleRatings[clinic.placeId].userRatingCount}
+                              showLabel
+                            />
+                          )}
+                      </div>
+                    )}
                     <p className="text-sm text-muted-foreground mt-1.5 line-clamp-2">
                       {clinic.specialties.join(' · ')}
                     </p>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Clock, ExternalLink, MapPin, Phone } from 'lucide-react';
@@ -10,6 +10,12 @@ import { getClinicImage } from '../lib/assets';
 import { DoctorAvatar } from '../components/DoctorAvatar';
 import { PatientPicker } from '../components/PatientPicker';
 import { ClinicReviewsSection } from '../components/ClinicReviewsSection';
+import {
+  GooglePlaceRatingsBatchFetcher,
+  GoogleRatingInline,
+  PlatformRatingInline,
+  type GooglePlaceRatingState,
+} from '../components/GoogleRatingFetcher';
 import {
   bookAppointmentTransactional,
   computeEstimatedTime,
@@ -87,6 +93,27 @@ export function ClinicDetailPage() {
   const [doctors, setDoctors] = useState<DoctorClinic[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
+  const [googleRatingState, setGoogleRatingState] = useState<GooglePlaceRatingState>({
+    loading: false,
+    errorMsg: '',
+  });
+  const handleGoogleRatingResult = useCallback(
+    (_placeId: string, next: GooglePlaceRatingState) => {
+      setGoogleRatingState(next);
+    },
+    []
+  );
+  const clinicPlaceIds = useMemo(
+    () => (clinic?.placeId ? [clinic.placeId] : []),
+    [clinic?.placeId]
+  );
+  const [platformRating, setPlatformRating] = useState<{ avg: number; count: number }>({
+    avg: 0,
+    count: 0,
+  });
+  const handlePlatformStatsChange = useCallback((next: { avg: number; count: number }) => {
+    setPlatformRating(next);
+  }, []);
 
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>(todayISTDate());
@@ -424,6 +451,11 @@ export function ClinicDetailPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-10">
+      <GooglePlaceRatingsBatchFetcher
+        placeIds={clinicPlaceIds}
+        onResult={handleGoogleRatingResult}
+      />
+
       <button
         type="button"
         onClick={handleBack}
@@ -455,6 +487,39 @@ export function ClinicDetailPage() {
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
               {clinic.name}
             </h1>
+            {(platformRating.count > 0 || typeof googleRatingState.rating === 'number') && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+                {platformRating.count > 0 && (
+                  <a
+                    href="#reviews"
+                    className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
+                  >
+                    <PlatformRatingInline
+                      avg={platformRating.avg}
+                      count={platformRating.count}
+                      showLabel
+                      className="text-sm"
+                    />
+                  </a>
+                )}
+                {typeof googleRatingState.rating === 'number' && (
+                  <a
+                    href={googleRatingState.googleMapsUri || buildGoogleMapsDirectionsUrl(clinic)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
+                  >
+                    <GoogleRatingInline
+                      rating={googleRatingState.rating}
+                      userRatingCount={googleRatingState.userRatingCount}
+                      showLabel
+                      className="text-sm"
+                    />
+                    <ExternalLink className="w-3 h-3 text-muted-foreground" />
+                  </a>
+                )}
+              </div>
+            )}
             <p className="text-sm text-muted-foreground mt-2">{clinic.specialties.join(' · ')}</p>
 
             <div className="mt-5 space-y-2 text-sm text-foreground">
@@ -964,8 +1029,12 @@ export function ClinicDetailPage() {
         </div>
       </div>
 
-      {/* Patient Reviews + Live Google Reviews */}
-      <ClinicReviewsSection clinic={clinic} />
+      {/* Patient Reviews + Live Google Rating */}
+      <ClinicReviewsSection
+        clinic={clinic}
+        externalGoogleState={googleRatingState}
+        onStatsChange={handlePlatformStatsChange}
+      />
     </div>
   );
 }

@@ -28,6 +28,13 @@ import {
 } from '../lib/mapsUtils';
 import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
 import { ClinicsMapView, type ClinicMapItem } from '../components/ClinicsMapView';
+import {
+  GooglePlaceRatingsBatchFetcher,
+  GoogleRatingInline,
+  PlatformRatingInline,
+  type GooglePlaceRatingState,
+} from '../components/GoogleRatingFetcher';
+import { fetchClinicReviewSummaries, type ClinicReviewSummary } from '../lib/reviewStats';
 import type { Clinic, DoctorClinic, Session } from '../types/clinicq';
 
 function AreaSearchBox({
@@ -124,6 +131,21 @@ export function ClinicsDirectoryPage() {
   const [doctors, setDoctors] = useState<DoctorClinic[]>([]);
   const [todaySessions, setTodaySessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
+  const [googleRatings, setGoogleRatings] = useState<Record<string, GooglePlaceRatingState>>({});
+  const [platformRatings, setPlatformRatings] = useState<Record<string, ClinicReviewSummary>>({});
+  const handleGoogleRatingResult = useCallback(
+    (placeId: string, state: GooglePlaceRatingState) => {
+      setGoogleRatings((prev) => ({ ...prev, [placeId]: state }));
+    },
+    []
+  );
+  const listedPlaceIds = useMemo(
+    () =>
+      Array.from(
+        new Set(clinics.map((c) => (c.placeId || '').trim()).filter(Boolean))
+      ),
+    [clinics]
+  );
 
   const [searchText, setSearchText] = useState('');
   const [selectedCity, setSelectedCity] = useState('All');
@@ -164,9 +186,13 @@ export function ClinicsDirectoryPage() {
         if (docRes.error) throw docRes.error;
         if (sessRes.error) throw sessRes.error;
         if (!active) return;
-        setClinics(camelize<Clinic[]>(clinicRes.data ?? []));
+        const loadedClinics = camelize<Clinic[]>(clinicRes.data ?? []);
+        setClinics(loadedClinics);
         setDoctors(camelize<DoctorClinic[]>(docRes.data ?? []));
         setTodaySessions(camelize<Session[]>(sessRes.data ?? []));
+        fetchClinicReviewSummaries(loadedClinics.map((c) => c.id)).then((summaries) => {
+          if (active) setPlatformRatings(summaries);
+        });
       } catch (err) {
         console.error('Failed to load clinic directory:', err);
       } finally {
@@ -274,12 +300,19 @@ export function ClinicsDirectoryPage() {
       const minFee =
         clinicDocs.length > 0 ? Math.min(...clinicDocs.map((d) => d.fee)) : null;
 
+      const gState = c.placeId ? googleRatings[c.placeId] : undefined;
+      const pState = platformRatings[c.id];
       list.push({
         clinic: c,
         distanceKm: dist,
         minFee,
         doctorCount: clinicDocs.length,
         hasToday: todayClinicIds.has(c.id),
+        googleRating:
+          gState && typeof gState.rating === 'number'
+            ? { rating: gState.rating, userRatingCount: gState.userRatingCount }
+            : undefined,
+        platformRating: pState && pState.count > 0 ? pState : undefined,
       });
     }
 
@@ -304,6 +337,8 @@ export function ClinicsDirectoryPage() {
     todayClinicIds,
     userOrigin,
     radiusKm,
+    googleRatings,
+    platformRatings,
   ]);
 
   const resetAllFilters = () => {
@@ -586,7 +621,7 @@ export function ClinicsDirectoryPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {clinicItems.map(({ clinic, distanceKm: dist, minFee, doctorCount, hasToday }) => (
+          {clinicItems.map(({ clinic, distanceKm: dist, minFee, doctorCount, hasToday, googleRating, platformRating }) => (
             <div
               key={clinic.id}
               className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
@@ -618,6 +653,24 @@ export function ClinicsDirectoryPage() {
                       {clinic.name}
                     </h2>
                   </Link>
+                  {(platformRating?.count || typeof googleRating?.rating === 'number') && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {platformRating && platformRating.count > 0 && (
+                        <PlatformRatingInline
+                          avg={platformRating.avg}
+                          count={platformRating.count}
+                          showLabel
+                        />
+                      )}
+                      {typeof googleRating?.rating === 'number' && (
+                        <GoogleRatingInline
+                          rating={googleRating.rating}
+                          userRatingCount={googleRating.userRatingCount}
+                          showLabel
+                        />
+                      )}
+                    </div>
+                  )}
                   <p className="text-sm text-muted-foreground mt-1">
                     {clinic.specialties.join(' · ')}
                   </p>
@@ -663,6 +716,13 @@ export function ClinicsDirectoryPage() {
     </div>
   );
 
+  const ratingFetcher = (
+    <GooglePlaceRatingsBatchFetcher
+      placeIds={listedPlaceIds}
+      onResult={handleGoogleRatingResult}
+    />
+  );
+
   if (showPatientSidebar) {
     return (
       <PatientWorkspaceLayout
@@ -670,6 +730,7 @@ export function ClinicsDirectoryPage() {
         subtitle="Find nearby clinics on Google Maps or filter verified clinics by city, specialty, doctor, or fee."
         requireAuth={false}
       >
+        {ratingFetcher}
         {directoryBody}
       </PatientWorkspaceLayout>
     );
@@ -678,6 +739,7 @@ export function ClinicsDirectoryPage() {
   return (
     <>
       <Navbar />
+      {ratingFetcher}
       {directoryBody}
     </>
   );

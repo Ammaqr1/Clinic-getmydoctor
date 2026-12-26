@@ -17,6 +17,7 @@ import {
   hasGoogleMapsKey,
 } from '../lib/mapsUtils';
 import { formatINR } from '../lib/bookingEngine';
+import { GoogleRatingInline, PlatformRatingInline } from './GoogleRatingFetcher';
 import type { Clinic } from '../types/clinicq';
 
 export interface ClinicMapItem {
@@ -25,6 +26,14 @@ export interface ClinicMapItem {
   minFee?: number | null;
   doctorCount: number;
   hasToday: boolean;
+  googleRating?: {
+    rating?: number;
+    userRatingCount?: number;
+  };
+  platformRating?: {
+    avg: number;
+    count: number;
+  };
 }
 
 function ClinicMarkerWithInfoWindow({
@@ -39,7 +48,7 @@ function ClinicMarkerWithInfoWindow({
   onClose: () => void;
 }) {
   const [markerRef, marker] = useAdvancedMarkerRef();
-  const { clinic, distanceKm, minFee, doctorCount, hasToday } = item;
+  const { clinic, distanceKm, minFee, doctorCount, hasToday, googleRating, platformRating } = item;
 
   if (typeof clinic.latitude !== 'number' || typeof clinic.longitude !== 'number') {
     return null;
@@ -72,6 +81,24 @@ function ClinicMarkerWithInfoWindow({
             <h3 className="font-display text-sm font-bold text-foreground leading-snug">
               {clinic.name}
             </h3>
+            {(platformRating?.count || typeof googleRating?.rating === 'number') && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {platformRating && platformRating.count > 0 && (
+                  <PlatformRatingInline
+                    avg={platformRating.avg}
+                    count={platformRating.count}
+                    showLabel
+                  />
+                )}
+                {typeof googleRating?.rating === 'number' && (
+                  <GoogleRatingInline
+                    rating={googleRating.rating}
+                    userRatingCount={googleRating.userRatingCount}
+                    showLabel
+                  />
+                )}
+              </div>
+            )}
             <p className="text-xs text-muted-foreground line-clamp-2">{clinic.address}</p>
             <p className="text-xs font-mono tabular-nums text-foreground">
               {doctorCount} {doctorCount === 1 ? 'doctor' : 'doctors'}
