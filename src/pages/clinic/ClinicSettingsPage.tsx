@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { CheckCircle2, Circle } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Building2, CheckCircle2, Circle, MapPin, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '../../lib/supabase';
 import { consumeOrgSignupDraft, useAuth } from '../../context/AuthContext';
@@ -10,16 +10,194 @@ import {
   ClinicLocationPicker,
   type ClinicLocationValue,
 } from '../../components/ClinicLocationPicker';
+import { Button } from '../../components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
 import type { Clinic, Organization } from '../../types/clinicq';
+
+interface ClinicDraft {
+  name: string;
+  phone: string;
+  address: string;
+  city: string;
+  area: string;
+  specialtiesText: string;
+  languagesText: string;
+  openingHours: string;
+  walkinPct: number;
+  location: ClinicLocationValue;
+}
+
+function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
+  return {
+    name: '',
+    phone: '+91 ',
+    address: '',
+    city: defaultCity,
+    area: '',
+    specialtiesText: 'General Medicine, Pediatrics',
+    languagesText: 'English, Hindi',
+    openingHours: 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
+    walkinPct: 20,
+    location: { mapUrl: '' },
+  };
+}
+
+function ClinicFormFields({
+  draft,
+  onChange,
+}: {
+  draft: ClinicDraft;
+  onChange: React.Dispatch<React.SetStateAction<ClinicDraft>>;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Clinic Name *
+          </label>
+          <input
+            type="text"
+            required
+            value={draft.name}
+            onChange={(e) => onChange((prev) => ({ ...prev, name: e.target.value }))}
+            placeholder="Swasthya Polyclinic Edappally"
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">Phone *</label>
+          <input
+            type="tel"
+            required
+            value={draft.phone}
+            onChange={(e) => onChange((prev) => ({ ...prev, phone: e.target.value }))}
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl font-mono"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-semibold text-foreground mb-1">Address *</label>
+          <input
+            type="text"
+            required
+            value={draft.address}
+            onChange={(e) => onChange((prev) => ({ ...prev, address: e.target.value }))}
+            placeholder="42/18, NH Bypass Road, Edappally, Kochi"
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">City *</label>
+          <input
+            type="text"
+            required
+            value={draft.city}
+            onChange={(e) => onChange((prev) => ({ ...prev, city: e.target.value }))}
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Area / Locality
+          </label>
+          <input
+            type="text"
+            value={draft.area}
+            onChange={(e) => onChange((prev) => ({ ...prev, area: e.target.value }))}
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Specialties (comma-separated)
+          </label>
+          <input
+            type="text"
+            value={draft.specialtiesText}
+            onChange={(e) =>
+              onChange((prev) => ({ ...prev, specialtiesText: e.target.value }))
+            }
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Languages (comma-separated)
+          </label>
+          <input
+            type="text"
+            value={draft.languagesText}
+            onChange={(e) => onChange((prev) => ({ ...prev, languagesText: e.target.value }))}
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Opening Hours Summary
+          </label>
+          <input
+            type="text"
+            value={draft.openingHours}
+            onChange={(e) => onChange((prev) => ({ ...prev, openingHours: e.target.value }))}
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Default Walk-in Reserve %
+          </label>
+          <input
+            type="number"
+            min={0}
+            max={80}
+            value={draft.walkinPct}
+            onChange={(e) =>
+              onChange((prev) => ({ ...prev, walkinPct: Number(e.target.value) }))
+            }
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl font-mono"
+          />
+        </div>
+      </div>
+
+      <ClinicLocationPicker
+        value={draft.location}
+        onChange={(location) => onChange((prev) => ({ ...prev, location }))}
+        onAddressAutofill={(details) => {
+          onChange((prev) => ({
+            ...prev,
+            name: details.name && !prev.name.trim() ? details.name : prev.name,
+            address: details.address || prev.address,
+            city: details.city || prev.city,
+            area: details.area || prev.area,
+          }));
+        }}
+      />
+    </div>
+  );
+}
 
 function ClinicSettingsContent({
   org,
   clinic,
+  allOrgClinics,
+  selectClinic,
+  canManageClinics,
 }: {
   org: Organization | null;
   clinic: Clinic | null;
+  allOrgClinics: Clinic[];
+  selectClinic: (clinicId: string) => void;
+  canManageClinics: boolean;
 }) {
   const { user, isPlatformAdmin, refreshUserData } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [signupDraft] = useState(() => (!org ? consumeOrgSignupDraft() : null));
 
   const [orgName, setOrgName] = useState(org?.name || signupDraft?.orgName || '');
@@ -27,28 +205,36 @@ function ClinicSettingsContent({
   const [gstin, setGstin] = useState(org?.gstin || '');
   const [licenseNo, setLicenseNo] = useState(org?.licenseNo || '');
 
-  const [clinicName, setClinicName] = useState(clinic?.name || '');
-  const [address, setAddress] = useState(clinic?.address || '');
-  const [city, setCity] = useState(clinic?.city || signupDraft?.city || 'Kochi');
-  const [area, setArea] = useState(clinic?.area || '');
-  const [phone, setPhone] = useState(clinic?.phone || '+91 ');
-  const [specialtiesText, setSpecialtiesText] = useState(
-    clinic?.specialties.join(', ') || 'General Medicine, Pediatrics'
+  const [editDraft, setEditDraft] = useState<ClinicDraft>(() =>
+    clinic
+      ? {
+          name: clinic.name || '',
+          phone: clinic.phone || '+91 ',
+          address: clinic.address || '',
+          city: clinic.city || signupDraft?.city || 'Kochi',
+          area: clinic.area || '',
+          specialtiesText: clinic.specialties.join(', ') || 'General Medicine, Pediatrics',
+          languagesText: clinic.languages.join(', ') || 'English, Hindi',
+          openingHours:
+            clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
+          walkinPct: clinic.walkinReservePct ?? 20,
+          location: {
+            mapUrl: clinic.mapUrl || '',
+            latitude: clinic.latitude,
+            longitude: clinic.longitude,
+            placeId: clinic.placeId,
+          },
+        }
+      : makeEmptyDraft(signupDraft?.city || 'Kochi')
   );
-  const [languagesText, setLanguagesText] = useState(
-    clinic?.languages.join(', ') || 'English, Hindi'
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newDraft, setNewDraft] = useState<ClinicDraft>(() =>
+    makeEmptyDraft(clinic?.city || 'Kochi')
   );
-  const [openingHours, setOpeningHours] = useState(
-    clinic?.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM'
-  );
-  const [walkinPct, setWalkinPct] = useState(clinic?.walkinReservePct ?? 20);
-  const [locationVal, setLocationVal] = useState<ClinicLocationValue>({
-    mapUrl: clinic?.mapUrl || '',
-    latitude: clinic?.latitude,
-    longitude: clinic?.longitude,
-    placeId: clinic?.placeId,
-  });
+  const [createError, setCreateError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
@@ -62,25 +248,37 @@ function ClinicSettingsContent({
 
   useEffect(() => {
     if (clinic) {
-      setClinicName(clinic.name || '');
-      setAddress(clinic.address || '');
-      setCity(clinic.city || 'Kochi');
-      setArea(clinic.area || '');
-      setPhone(clinic.phone || '+91 ');
-      setSpecialtiesText(clinic.specialties.join(', ') || 'General Medicine, Pediatrics');
-      setLanguagesText(clinic.languages.join(', ') || 'English, Hindi');
-      setOpeningHours(
-        clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM'
-      );
-      setWalkinPct(clinic.walkinReservePct ?? 20);
-      setLocationVal({
-        mapUrl: clinic.mapUrl || '',
-        latitude: clinic.latitude,
-        longitude: clinic.longitude,
-        placeId: clinic.placeId,
+      setEditDraft({
+        name: clinic.name || '',
+        phone: clinic.phone || '+91 ',
+        address: clinic.address || '',
+        city: clinic.city || 'Kochi',
+        area: clinic.area || '',
+        specialtiesText: clinic.specialties.join(', ') || 'General Medicine, Pediatrics',
+        languagesText: clinic.languages.join(', ') || 'English, Hindi',
+        openingHours:
+          clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
+        walkinPct: clinic.walkinReservePct ?? 20,
+        location: {
+          mapUrl: clinic.mapUrl || '',
+          latitude: clinic.latitude,
+          longitude: clinic.longitude,
+          placeId: clinic.placeId,
+        },
       });
     }
   }, [clinic?.id]);
+
+  useEffect(() => {
+    if (org && canManageClinics && searchParams.get('new') === '1') {
+      setNewDraft(makeEmptyDraft(clinic?.city || 'Kochi'));
+      setCreateError('');
+      setCreateOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+  }, [org, canManageClinics, searchParams, setSearchParams, clinic?.city]);
 
   const handleCreateOrg = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,42 +307,104 @@ function ClinicSettingsContent({
     }
   };
 
+  const insertNewClinic = async (draft: ClinicDraft) => {
+    if (!user || !org) throw new Error('Organization not ready.');
+    const specs = draft.specialtiesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const langs = draft.languagesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const trimmedMapUrl = draft.location.mapUrl.trim();
+    const hasLat =
+      typeof draft.location.latitude === 'number' && Number.isFinite(draft.location.latitude);
+    const hasLng =
+      typeof draft.location.longitude === 'number' && Number.isFinite(draft.location.longitude);
+    const trimmedPlaceId = (draft.location.placeId || '').trim();
+
+    const cid = makeId('cln');
+    const { error } = await supabase.from('clinics').insert({
+      id: cid,
+      org_id: org.id,
+      owner_id: user.uid,
+      name: draft.name.trim(),
+      slug: `${makeSlug(draft.name)}-${cid.slice(-4)}`,
+      address: draft.address.trim(),
+      city: draft.city.trim(),
+      area: draft.area.trim() || null,
+      phone: draft.phone.trim(),
+      specialties: specs.length > 0 ? specs : ['General Medicine'],
+      languages: langs.length > 0 ? langs : ['English'],
+      opening_hours: draft.openingHours.trim() || null,
+      booking_window_days: 14,
+      cutoff_minutes: 30,
+      walkin_reserve_pct: Number(draft.walkinPct),
+      image_key: 'bengaluru',
+      is_published: true,
+      verification_status: 'pending',
+      map_url: trimmedMapUrl || null,
+      latitude: hasLat && hasLng ? draft.location.latitude : null,
+      longitude: hasLat && hasLng ? draft.location.longitude : null,
+      place_id: trimmedPlaceId || null,
+    });
+    if (error) throw new Error(error.message);
+
+    if (isPlatformAdmin) {
+      const { error: vErr } = await supabase.rpc('admin_set_clinic_verification', {
+        p_clinic: cid,
+        p_status: 'verified',
+      });
+      if (vErr) throw new Error(vErr.message);
+    }
+
+    await refreshUserData();
+    selectClinic(cid);
+    return cid;
+  };
+
   const handleSaveClinic = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !org || !clinicName.trim()) return;
+    if (!user || !org || !editDraft.name.trim()) return;
     setBusy(true);
     setMsg('');
     try {
-      const specs = specialtiesText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const langs = languagesText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      const trimmedMapUrl = locationVal.mapUrl.trim();
-      const hasLat = typeof locationVal.latitude === 'number' && Number.isFinite(locationVal.latitude);
-      const hasLng = typeof locationVal.longitude === 'number' && Number.isFinite(locationVal.longitude);
-      const trimmedPlaceId = (locationVal.placeId || '').trim();
-
       if (clinic) {
+        const specs = editDraft.specialtiesText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const langs = editDraft.languagesText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const trimmedMapUrl = editDraft.location.mapUrl.trim();
+        const hasLat =
+          typeof editDraft.location.latitude === 'number' &&
+          Number.isFinite(editDraft.location.latitude);
+        const hasLng =
+          typeof editDraft.location.longitude === 'number' &&
+          Number.isFinite(editDraft.location.longitude);
+        const trimmedPlaceId = (editDraft.location.placeId || '').trim();
+
         const { error } = await supabase
           .from('clinics')
           .update({
-            name: clinicName.trim(),
-            address: address.trim(),
-            city: city.trim(),
-            area: area.trim() || null,
-            phone: phone.trim(),
+            name: editDraft.name.trim(),
+            address: editDraft.address.trim(),
+            city: editDraft.city.trim(),
+            area: editDraft.area.trim() || null,
+            phone: editDraft.phone.trim(),
             specialties: specs,
             languages: langs,
-            opening_hours: openingHours.trim() || null,
-            walkin_reserve_pct: Number(walkinPct),
+            opening_hours: editDraft.openingHours.trim() || null,
+            walkin_reserve_pct: Number(editDraft.walkinPct),
             map_url: trimmedMapUrl || null,
-            latitude: hasLat && hasLng ? locationVal.latitude : null,
-            longitude: hasLat && hasLng ? locationVal.longitude : null,
+            latitude: hasLat && hasLng ? editDraft.location.latitude : null,
+            longitude: hasLat && hasLng ? editDraft.location.longitude : null,
             place_id: trimmedPlaceId || null,
           })
           .eq('id', clinic.id);
@@ -152,53 +412,44 @@ function ClinicSettingsContent({
         const okMsg = 'Clinic settings and Google Maps location updated.';
         setMsg(okMsg);
         toast.success(okMsg);
+        await refreshUserData();
       } else {
-        const cid = makeId('cln');
-        const { error } = await supabase.from('clinics').insert({
-          id: cid,
-          org_id: org.id,
-          owner_id: user.uid,
-          name: clinicName.trim(),
-          slug: `${makeSlug(clinicName)}-${cid.slice(-4)}`,
-          address: address.trim(),
-          city: city.trim(),
-          area: area.trim() || null,
-          phone: phone.trim(),
-          specialties: specs.length > 0 ? specs : ['General Medicine'],
-          languages: langs.length > 0 ? langs : ['English'],
-          opening_hours: openingHours.trim() || null,
-          booking_window_days: 14,
-          cutoff_minutes: 30,
-          walkin_reserve_pct: Number(walkinPct),
-          image_key: 'bengaluru',
-          is_published: true,
-          verification_status: 'pending',
-          map_url: trimmedMapUrl || null,
-          latitude: hasLat && hasLng ? locationVal.latitude : null,
-          longitude: hasLat && hasLng ? locationVal.longitude : null,
-          place_id: trimmedPlaceId || null,
-        });
-        if (error) throw new Error(error.message);
-        if (isPlatformAdmin) {
-          const { error: vErr } = await supabase.rpc('admin_set_clinic_verification', {
-            p_clinic: cid,
-            p_status: 'verified',
-          });
-          if (vErr) throw new Error(vErr.message);
-        }
+        await insertNewClinic(editDraft);
         const okMsg = isPlatformAdmin
           ? 'Clinic created and published!'
           : 'Clinic created! A platform admin will verify it for public search.';
         setMsg(okMsg);
         toast.success(okMsg);
       }
-      await refreshUserData();
     } catch (err) {
       const errText = err instanceof Error ? err.message : 'Unable to save clinic.';
       setMsg(errText);
       toast.error(errText);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCreateClinic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !org || !newDraft.name.trim()) return;
+    setCreating(true);
+    setCreateError('');
+    try {
+      await insertNewClinic(newDraft);
+      const okMsg = isPlatformAdmin
+        ? `"${newDraft.name.trim()}" created and published!`
+        : `"${newDraft.name.trim()}" created! A platform admin will verify it for public search.`;
+      setMsg(okMsg);
+      toast.success(okMsg);
+      setCreateOpen(false);
+      setNewDraft(makeEmptyDraft(newDraft.city || clinic?.city || 'Kochi'));
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : 'Unable to create clinic.';
+      setCreateError(errText);
+      toast.error(errText);
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -319,15 +570,90 @@ function ClinicSettingsContent({
         </form>
       )}
 
+      {/* Organization Clinics List + New Clinic button */}
+      {org && (
+        <div className="bg-card border border-border rounded-2xl p-6 space-y-4 shadow-soft">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-foreground flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-primary" />
+                {org.name} — Clinics ({allOrgClinics.length})
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Manage every clinic location under this organization. Select a clinic to edit its
+                settings or switch workspace location.
+              </p>
+            </div>
+            {canManageClinics && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setNewDraft(makeEmptyDraft(clinic?.city || 'Kochi'));
+                  setCreateError('');
+                  setCreateOpen(true);
+                }}
+              >
+                <Plus className="w-4 h-4" />
+                New Clinic
+              </Button>
+            )}
+          </div>
+
+          {allOrgClinics.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {allOrgClinics.map((c) => {
+                const isSelected = clinic?.id === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => selectClinic(c.id)}
+                    className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-primary bg-primary/5'
+                        : 'border-border bg-background hover:border-primary/50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
+                      {isSelected && (
+                        <span className="text-[11px] font-semibold text-primary shrink-0">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1 truncate">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      {c.area ? `${c.area}, ${c.city}` : c.city}
+                    </p>
+                    <p className="text-[11px] font-mono text-muted-foreground mt-2 capitalize">
+                      Status: {c.verificationStatus}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No clinics added yet. Use the form below or click New Clinic to add your first
+              location.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Clinic Form */}
       {org && (
         <form
           onSubmit={handleSaveClinic}
           className="bg-card border border-border rounded-2xl p-6 space-y-4 shadow-soft"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg font-bold text-foreground">
-              {clinic ? 'Edit Clinic Location & Booking Rules' : 'Step 2: Add First Clinic Location'}
+              {clinic
+                ? `Edit ${clinic.name} — Location & Booking Rules`
+                : 'Step 2: Add First Clinic Location'}
             </h2>
             {clinic && (
               <span className="text-xs font-mono text-muted-foreground">
@@ -335,130 +661,55 @@ function ClinicSettingsContent({
               </span>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Clinic Name *
-              </label>
-              <input
-                type="text"
-                required
-                value={clinicName}
-                onChange={(e) => setClinicName(e.target.value)}
-                placeholder="Swasthya Polyclinic Edappally"
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">Phone *</label>
-              <input
-                type="tel"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl font-mono"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-foreground mb-1">Address *</label>
-              <input
-                type="text"
-                required
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="42/18, NH Bypass Road, Edappally, Kochi"
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">City *</label>
-              <input
-                type="text"
-                required
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Area / Locality
-              </label>
-              <input
-                type="text"
-                value={area}
-                onChange={(e) => setArea(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Specialties (comma-separated)
-              </label>
-              <input
-                type="text"
-                value={specialtiesText}
-                onChange={(e) => setSpecialtiesText(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Languages (comma-separated)
-              </label>
-              <input
-                type="text"
-                value={languagesText}
-                onChange={(e) => setLanguagesText(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Opening Hours Summary
-              </label>
-              <input
-                type="text"
-                value={openingHours}
-                onChange={(e) => setOpeningHours(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Default Walk-in Reserve %
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={80}
-                value={walkinPct}
-                onChange={(e) => setWalkinPct(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl font-mono"
-              />
-            </div>
-          </div>
 
-          <ClinicLocationPicker
-            value={locationVal}
-            onChange={setLocationVal}
-            onAddressAutofill={(details) => {
-              if (details.name && !clinicName.trim()) setClinicName(details.name);
-              if (details.address) setAddress(details.address);
-              if (details.city) setCity(details.city);
-              if (details.area) setArea(details.area);
-            }}
-          />
+          <ClinicFormFields draft={editDraft} onChange={setEditDraft} />
 
           <button
             type="submit"
             disabled={busy}
-            className="px-5 py-2.5 text-xs font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 cursor-pointer"
+            className="px-5 py-2.5 text-xs font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 cursor-pointer disabled:opacity-50"
           >
             {clinic ? 'Update Clinic Settings' : 'Create Clinic Location'}
           </button>
         </form>
       )}
+
+      {/* Create New Clinic Dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Create New Clinic</DialogTitle>
+            <DialogDescription>
+              Add a new clinic location under <strong>{org?.name}</strong>. It will share your
+              organization&apos;s billing entity, staff directory, and audit log.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateClinic} className="space-y-5">
+            {createError && (
+              <p className="text-xs font-medium text-destructive bg-destructive/10 border border-destructive/30 rounded-xl p-3">
+                {createError}
+              </p>
+            )}
+
+            <ClinicFormFields draft={newDraft} onChange={setNewDraft} />
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateOpen(false)}
+                disabled={creating}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating || !newDraft.name.trim()}>
+                {creating ? 'Creating...' : 'Create Clinic'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -470,7 +721,15 @@ export function ClinicSettingsPage() {
       subtitle="Configure your healthcare organization, clinic locations, and booking policies."
       allowWithoutOrg
     >
-      {({ org, clinic }) => <ClinicSettingsContent org={org} clinic={clinic} />}
+      {({ org, clinic, allOrgClinics, selectClinic, canManageClinics }) => (
+        <ClinicSettingsContent
+          org={org}
+          clinic={clinic}
+          allOrgClinics={allOrgClinics}
+          selectClinic={selectClinic}
+          canManageClinics={canManageClinics}
+        />
+      )}
     </ClinicWorkspaceLayout>
   );
 }

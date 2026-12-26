@@ -9,6 +9,7 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Receipt,
   Stethoscope,
   Users,
@@ -46,6 +47,8 @@ interface Props {
     org: Organization;
     clinic: Clinic | null;
     allOrgClinics: Clinic[];
+    selectClinic: (clinicId: string) => void;
+    canManageClinics: boolean;
   }) => React.ReactNode;
   allowWithoutOrg?: boolean;
 }
@@ -69,6 +72,7 @@ function ClinicSidebarBody({
   activeClinic,
   setSelectedClinicId,
   activeMembershipRole,
+  canManageClinics,
 }: {
   organizations: Organization[];
   activeOrg: Organization | null;
@@ -77,6 +81,7 @@ function ClinicSidebarBody({
   activeClinic: Clinic | null;
   setSelectedClinicId: (id: string) => void;
   activeMembershipRole?: string;
+  canManageClinics: boolean;
 }) {
   const location = useLocation();
   const { open, isMobile, setOpenMobile, toggleSidebar } = useSidebar();
@@ -137,9 +142,23 @@ function ClinicSidebarBody({
 
             {scopedClinics.length > 0 && (
               <div>
-                <p className="text-[11px] uppercase tracking-wider text-sidebar-foreground/60 mb-1">
-                  Active Location
-                </p>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <p className="text-[11px] uppercase tracking-wider text-sidebar-foreground/60">
+                    Active Location
+                  </p>
+                  {canManageClinics && (
+                    <Link
+                      to="/clinic/settings?new=1"
+                      onClick={() => {
+                        if (isMobile) setOpenMobile(false);
+                      }}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-sidebar-primary hover:underline"
+                    >
+                      <Plus className="w-3 h-3" />
+                      New
+                    </Link>
+                  )}
+                </div>
                 <Select
                   value={activeClinic?.id || ''}
                   onValueChange={setSelectedClinicId}
@@ -250,6 +269,8 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
   const activeMembership = activeOrg
     ? memberships.find((m) => m.orgId === activeOrg.id)
     : null;
+  const canManageClinics =
+    isPlatformAdmin || activeMembership?.role === 'owner' || activeMembership?.role === 'admin';
 
   if (!authReady) return null;
 
@@ -264,6 +285,7 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
           activeClinic={activeClinic}
           setSelectedClinicId={setSelectedClinicId}
           activeMembershipRole={activeMembership?.role}
+          canManageClinics={canManageClinics}
         />
       </Sidebar>
 
@@ -323,6 +345,8 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
               org: activeOrg as Organization,
               clinic: activeClinic,
               allOrgClinics: scopedClinics,
+              selectClinic: setSelectedClinicId,
+              canManageClinics,
             })
           )}
         </div>
