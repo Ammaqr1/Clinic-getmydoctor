@@ -1,9 +1,17 @@
-import { useEffect, useState } from 'react';
-import { UserPlus } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, UserPlus } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { camelize } from '../../lib/mappers';
-import { logAuditEvent, makeId } from '../../lib/bookingEngine';
+import { formatDateTimeIST, logAuditEvent, makeId } from '../../lib/bookingEngine';
 import { ClinicWorkspaceLayout } from '../../components/ClinicWorkspaceLayout';
+import { Button } from '../../components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
 import {
   Table,
   TableBody,
@@ -14,24 +22,28 @@ import {
 } from '../../components/ui/table';
 import type { AuditLog, MembershipIndex, Organization, UserRole } from '../../types/clinicq';
 
+const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+
 function ClinicStaffContent({ org }: { org: Organization }) {
   const [members, setMembers] = useState<MembershipIndex[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState<number>(10);
+  const [logTotalCount, setLogTotalCount] = useState(0);
+
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<UserRole>('receptionist');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
-  const load = async () => {
-    const [memRes, logRes] = await Promise.all([
-      supabase.from('org_members').select('*').eq('org_id', org.id).order('created_at').limit(100),
-      supabase
-        .from('audit_logs')
-        .select('*')
-        .eq('org_id', org.id)
-        .order('created_at', { ascending: false })
-        .limit(30),
-    ]);
+  const loadMembers = useCallback(async () => {
+    const memRes = await supabase
+      .from('org_members')
+      .select('*')
+      .eq('org_id', org.id)
+      .order('created_at')
+      .limit(100);
     setMembers(
       (memRes.data ?? []).map((r) => ({
         ...camelize<MembershipIndex>(r),
@@ -39,13 +51,45 @@ function ClinicStaffContent({ org }: { org: Organization }) {
         userId: (r.user_id as string | null) ?? undefined,
       }))
     );
-    setLogs((logRes.data ?? []).map((r) => camelize<AuditLog>(r)));
-  };
+  }, [org.id, org.name]);
+
+  const loadLogs = useCallback(
+    async (page: number, pageSize: number) => {
+      setLogsLoading(true);
+      try {
+        const from = (page - 1) * pageSize;
+        const to = from + pageSize - 1;
+        const { data, count, error } = await supabase
+          .from('audit_logs')
+          .select('*', { count: 'exact' })
+          .eq('org_id', org.id)
+          .order('created_at', { ascending: false })
+          .range(from, to);
+        if (error) {
+          console.error('Failed to load audit logs:', error);
+          return;
+        }
+        setLogs((data ?? []).map((r) => camelize<AuditLog>(r)));
+        setLogTotalCount(count ?? 0);
+      } finally {
+        setLogsLoading(false);
+      }
+    },
+    [org.id]
+  );
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [org.id]);
+    setLogPage(1);
+    loadMembers();
+  }, [org.id, loadMembers]);
+
+  useEffect(() => {
+    loadLogs(logPage, logPageSize);
+  }, [loadLogs, logPage, logPageSize]);
+
+  const totalLogPages = Math.max(1, Math.ceil(logTotalCount / logPageSize));
+  const rangeStart = logTotalCount === 0 ? 0 : (logPage - 1) * logPageSize + 1;
+  const rangeEnd = Math.min(logTotalCount, logPage * logPageSize);
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +123,12 @@ function ClinicStaffContent({ org }: { org: Organization }) {
       setMsg(
         `Invited ${cleanEmail} as ${inviteRole}. They will receive access automatically when they sign in with Google.`
       );
-      await load();
+      await loadMembers();
+      if (logPage === 1) {
+        await loadLogs(1, logPageSize);
+      } else {
+        setLogPage(1);
+      }
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Unable to invite staff.');
     } finally {
@@ -103,7 +152,12 @@ function ClinicStaffContent({ org }: { org: Organization }) {
       entityId: m.id,
       summary: `${m.isActive ? 'Deactivated' : 'Activated'} ${m.email}`,
     });
-    await load();
+    await loadMembers();
+    if (logPage === 1) {
+      await loadLogs(1, logPageSize);
+    } else {
+      setLogPage(1);
+    }
   };
 
   return (
@@ -202,16 +256,49 @@ function ClinicStaffContent({ org }: { org: Organization }) {
       </div>
 
       <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-soft">
-        <div className="p-4 bg-muted border-b border-border">
-          <h3 className="text-sm font-semibold text-foreground">Recent Audit Log</h3>
+        <div className="p-4 bg-muted border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              Recent Audit Log{logTotalCount > 0 ? ` (${logTotalCount})` : ''}
+            </h3>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>Rows per page</span>
+            <Select
+              value={String(logPageSize)}
+              onValueChange={(v) => {
+                setLogPageSize(Number(v));
+                setLogPage(1);
+              }}
+            >
+              <SelectTrigger className="h-8 w-[74px] text-xs bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <SelectItem key={size} value={String(size)}>
+                    {size}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
-        {logs.length === 0 ? (
+
+        {logsLoading ? (
+          <div className="p-4 space-y-2.5">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-8 rounded-lg bg-muted animate-pulse" />
+            ))}
+          </div>
+        ) : logs.length === 0 ? (
           <p className="p-4 text-xs text-muted-foreground">No audit entries recorded yet.</p>
         ) : (
-          <div className="max-h-72 overflow-auto">
-            <Table className="min-w-[560px]">
-              <TableHeader className="bg-muted/80 sticky top-0">
+          <div className="overflow-x-auto">
+            <Table className="min-w-[680px]">
+              <TableHeader className="bg-muted/80">
                 <TableRow className="hover:bg-transparent">
+                  <TableHead>Time (IST)</TableHead>
                   <TableHead>Action</TableHead>
                   <TableHead>Summary</TableHead>
                   <TableHead>By</TableHead>
@@ -220,6 +307,9 @@ function ClinicStaffContent({ org }: { org: Organization }) {
               <TableBody>
                 {logs.map((l) => (
                   <TableRow key={l.id}>
+                    <TableCell className="font-mono text-[11px] text-muted-foreground whitespace-nowrap tabular-nums">
+                      {l.createdAt ? formatDateTimeIST(l.createdAt) : '—'}
+                    </TableCell>
                     <TableCell className="font-mono font-semibold text-foreground whitespace-nowrap">
                       {l.action}
                     </TableCell>
@@ -231,6 +321,42 @@ function ClinicStaffContent({ org }: { org: Organization }) {
                 ))}
               </TableBody>
             </Table>
+          </div>
+        )}
+
+        {logTotalCount > 0 && (
+          <div className="px-4 py-3 border-t border-border bg-muted/40 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground tabular-nums">
+              Showing <span className="font-semibold text-foreground">{rangeStart}–{rangeEnd}</span>{' '}
+              of <span className="font-semibold text-foreground">{logTotalCount}</span> entries
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                disabled={logPage <= 1 || logsLoading}
+                onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Prev
+              </Button>
+              <span className="text-xs font-mono tabular-nums text-foreground px-1">
+                Page {logPage} / {totalLogPages}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                disabled={logPage >= totalLogPages || logsLoading}
+                onClick={() => setLogPage((p) => Math.min(totalLogPages, p + 1))}
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Button>
+            </div>
           </div>
         )}
       </div>
