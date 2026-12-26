@@ -10,6 +10,7 @@ import {
   ClinicLocationPicker,
   type ClinicLocationValue,
 } from '../../components/ClinicLocationPicker';
+import { ClinicCoverPhotoPicker } from '../../components/ClinicCoverPhotoPicker';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -32,6 +33,7 @@ interface ClinicDraft {
   openingHours: string;
   walkinPct: number;
   location: ClinicLocationValue;
+  imageKey: string;
 }
 
 function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
@@ -46,6 +48,7 @@ function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
     openingHours: 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
     walkinPct: 20,
     location: { mapUrl: '' },
+    imageKey: 'google',
   };
 }
 
@@ -179,6 +182,12 @@ function ClinicFormFields({
           }));
         }}
       />
+
+      <ClinicCoverPhotoPicker
+        imageKey={draft.imageKey}
+        placeId={draft.location.placeId}
+        onChange={(imageKey) => onChange((prev) => ({ ...prev, imageKey }))}
+      />
     </div>
   );
 }
@@ -224,6 +233,7 @@ function ClinicSettingsContent({
             longitude: clinic.longitude,
             placeId: clinic.placeId,
           },
+          imageKey: clinic.imageKey || 'bengaluru',
         }
       : makeEmptyDraft(signupDraft?.city || 'Kochi')
   );
@@ -265,6 +275,7 @@ function ClinicSettingsContent({
           longitude: clinic.longitude,
           placeId: clinic.placeId,
         },
+        imageKey: clinic.imageKey || 'bengaluru',
       });
     }
   }, [clinic?.id]);
@@ -342,7 +353,7 @@ function ClinicSettingsContent({
       booking_window_days: 14,
       cutoff_minutes: 30,
       walkin_reserve_pct: Number(draft.walkinPct),
-      image_key: 'bengaluru',
+      image_key: draft.imageKey || (trimmedPlaceId ? 'google' : 'bengaluru'),
       is_published: true,
       verification_status: 'pending',
       map_url: trimmedMapUrl || null,
@@ -402,6 +413,7 @@ function ClinicSettingsContent({
             languages: langs,
             opening_hours: editDraft.openingHours.trim() || null,
             walkin_reserve_pct: Number(editDraft.walkinPct),
+            image_key: editDraft.imageKey || 'bengaluru',
             map_url: trimmedMapUrl || null,
             latitude: hasLat && hasLng ? editDraft.location.latitude : null,
             longitude: hasLat && hasLng ? editDraft.location.longitude : null,

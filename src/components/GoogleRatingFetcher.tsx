@@ -3,17 +3,25 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Star } from 'lucide-react';
 import { hasGoogleMapsKey, isQuotaError } from '../lib/mapsUtils';
 
+export interface GooglePlacePhoto {
+  url: string;
+  authorName?: string;
+  authorUri?: string;
+}
+
 export interface GooglePlaceRatingState {
   loading: boolean;
   errorMsg: string;
   rating?: number;
   userRatingCount?: number;
   googleMapsUri?: string;
+  photos?: GooglePlacePhoto[];
 }
 
 /**
- * Fetches live Google Places rating summary (overall rating, total review count,
- * and Google Maps URI) strictly in-memory for the active view — never stored in DB.
+ * Fetches live Google Places rating summary and photos (overall rating, total review count,
+ * Google Maps URI, and photo URIs with attributions) strictly in-memory for the active view —
+ * never stored in DB.
  */
 function InnerGoogleRatingsBatch({
   placeIds,
@@ -46,10 +54,22 @@ function InnerGoogleRatingsBatch({
       const place = new placesLib.Place({ id: placeId });
       place
         .fetchFields({
-          fields: ['displayName', 'rating', 'userRatingCount', 'googleMapsURI'],
+          fields: ['displayName', 'rating', 'userRatingCount', 'googleMapsURI', 'photos'],
         })
         .then(() => {
           if (!mountedRef.current) return;
+          const photos: GooglePlacePhoto[] = (place.photos ?? [])
+            .slice(0, 8)
+            .map((p) => {
+              const attr = p.authorAttributions?.[0];
+              return {
+                url: p.getURI({ maxWidth: 1000 }),
+                authorName: attr?.displayName || undefined,
+                authorUri: attr?.uri || undefined,
+              };
+            })
+            .filter((p) => Boolean(p.url));
+
           onResult(placeId, {
             loading: false,
             errorMsg: '',
@@ -57,6 +77,7 @@ function InnerGoogleRatingsBatch({
             userRatingCount:
               typeof place.userRatingCount === 'number' ? place.userRatingCount : undefined,
             googleMapsUri: place.googleMapsURI || undefined,
+            photos,
           });
         })
         .catch((err) => {

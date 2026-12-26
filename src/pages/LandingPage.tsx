@@ -4,8 +4,8 @@ import { ArrowRight, CalendarCheck2, Clock, FileCheck2, MapPin } from 'lucide-re
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
-import { getClinicImage } from '../lib/assets';
 import { BrandLogo } from '../components/BrandLogo';
+import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
 import {
   GooglePlaceRatingsBatchFetcher,
   GoogleRatingInline,
@@ -243,11 +243,12 @@ export function LandingPage() {
                 className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
               >
                 <div className="aspect-[4/3] bg-muted overflow-hidden">
-                  <img
-                    src={getClinicImage(clinic.imageKey)}
+                  <ClinicPhotoCarousel
+                    imageKey={clinic.imageKey}
                     alt={clinic.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                    googlePhotos={clinic.placeId ? googleRatings[clinic.placeId]?.photos : undefined}
+                    compact
+                    imgClassName="group-hover:scale-[1.02] transition-transform duration-200"
                   />
                 </div>
                 <div className="p-5 flex-1 flex flex-col justify-between">

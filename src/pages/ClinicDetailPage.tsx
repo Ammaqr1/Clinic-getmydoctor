@@ -6,10 +6,10 @@ import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
-import { getClinicImage } from '../lib/assets';
 import { DoctorAvatar } from '../components/DoctorAvatar';
 import { PatientPicker } from '../components/PatientPicker';
 import { ClinicReviewsSection } from '../components/ClinicReviewsSection';
+import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
 import {
   GooglePlaceRatingsBatchFetcher,
   GoogleRatingInline,
@@ -468,11 +468,10 @@ export function ClinicDetailPage() {
       {/* Clinic Hero Card */}
       <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-soft grid grid-cols-1 lg:grid-cols-12 items-stretch">
         <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-muted">
-          <img
-            src={getClinicImage(clinic.imageKey)}
+          <ClinicPhotoCarousel
+            imageKey={clinic.imageKey}
             alt={clinic.name}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+            googlePhotos={googleRatingState.photos}
           />
         </div>
         <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between">

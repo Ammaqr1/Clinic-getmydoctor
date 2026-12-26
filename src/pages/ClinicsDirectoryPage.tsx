@@ -17,7 +17,7 @@ import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { PatientWorkspaceLayout } from '../components/PatientWorkspaceLayout';
-import { getClinicImage } from '../lib/assets';
+import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
 import { formatINR, todayISTDate } from '../lib/bookingEngine';
 import {
   buildGoogleMapsDirectionsUrl,
@@ -627,11 +627,12 @@ export function ClinicsDirectoryPage() {
               className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
             >
               <Link to={`/c/${clinic.slug}`} className="aspect-[4/3] bg-muted overflow-hidden block">
-                <img
-                  src={getClinicImage(clinic.imageKey)}
+                <ClinicPhotoCarousel
+                  imageKey={clinic.imageKey}
                   alt={clinic.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                  googlePhotos={clinic.placeId ? googleRatings[clinic.placeId]?.photos : undefined}
+                  compact
+                  imgClassName="group-hover:scale-[1.02] transition-transform duration-200"
                 />
               </Link>
               <div className="p-5 flex-1 flex flex-col justify-between">

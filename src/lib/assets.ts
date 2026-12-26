@@ -102,7 +102,36 @@ export function getDoctorInitials(name?: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+export interface ClinicImagePreset {
+  key: string;
+  label: string;
+  src: string;
+}
+
+export const CLINIC_IMAGE_PRESETS: ClinicImagePreset[] = [
+  { key: 'bengaluru', label: 'Modern Reception', src: CLINIC_IMAGES.bengaluru },
+  { key: 'mumbai', label: 'Warm Consultation', src: CLINIC_IMAGES.mumbai },
+  { key: 'hero', label: 'Bright Outpatient', src: CLINIC_IMAGES.hero },
+];
+
+export function isGoogleImageKey(key?: string): boolean {
+  if (!key) return false;
+  return key === 'google' || /^google:\d+$/.test(key);
+}
+
+export function getGooglePhotoStartIndex(key?: string): number {
+  if (!key || !key.startsWith('google:')) return 0;
+  const n = Number(key.slice('google:'.length));
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+export function isCustomImageKey(key?: string): boolean {
+  if (!key) return false;
+  return key.startsWith('data:image/') || /^https?:\/\//i.test(key);
+}
+
 export function getClinicImage(key?: string): string {
+  if (key && isCustomImageKey(key)) return key;
   if (key && CLINIC_IMAGES[key]) return CLINIC_IMAGES[key];
   return CLINIC_IMAGES.bengaluru;
 }
