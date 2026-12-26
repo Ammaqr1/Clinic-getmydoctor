@@ -44,7 +44,7 @@ function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
     city: defaultCity,
     area: '',
     specialtiesText: 'General Medicine, Pediatrics',
-    languagesText: 'English, Hindi',
+    languagesText: 'English, Malayalam',
     openingHours: 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
     walkinPct: 20,
     location: { mapUrl: '' },
@@ -223,7 +223,7 @@ function ClinicSettingsContent({
           city: clinic.city || signupDraft?.city || 'Kochi',
           area: clinic.area || '',
           specialtiesText: clinic.specialties.join(', ') || 'General Medicine, Pediatrics',
-          languagesText: clinic.languages.join(', ') || 'English, Hindi',
+          languagesText: clinic.languages.join(', ') || 'English, Malayalam',
           openingHours:
             clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
           walkinPct: clinic.walkinReservePct ?? 20,
@@ -265,7 +265,7 @@ function ClinicSettingsContent({
         city: clinic.city || 'Kochi',
         area: clinic.area || '',
         specialtiesText: clinic.specialties.join(', ') || 'General Medicine, Pediatrics',
-        languagesText: clinic.languages.join(', ') || 'English, Hindi',
+        languagesText: clinic.languages.join(', ') || 'English, Malayalam',
         openingHours:
           clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
         walkinPct: clinic.walkinReservePct ?? 20,

@@ -12,6 +12,7 @@ export interface GooglePlacePhoto {
 export interface GooglePlaceRatingState {
   loading: boolean;
   errorMsg: string;
+  displayName?: string;
   rating?: number;
   userRatingCount?: number;
   googleMapsUri?: string;
@@ -56,27 +57,35 @@ function InnerGoogleRatingsBatch({
         .fetchFields({
           fields: ['displayName', 'rating', 'userRatingCount', 'googleMapsURI', 'photos'],
         })
-        .then(() => {
+        .then((res) => {
           if (!mountedRef.current) return;
-          const photos: GooglePlacePhoto[] = (place.photos ?? [])
+          const p = res?.place ?? place;
+          const photos: GooglePlacePhoto[] = (p.photos ?? [])
             .slice(0, 8)
-            .map((p) => {
-              const attr = p.authorAttributions?.[0];
+            .map((photo) => {
+              const attr = photo.authorAttributions?.[0];
+              let url = '';
+              try {
+                url = photo.getURI({ maxWidth: 1000 });
+              } catch {
+                url = '';
+              }
               return {
-                url: p.getURI({ maxWidth: 1000 }),
+                url,
                 authorName: attr?.displayName || undefined,
                 authorUri: attr?.uri || undefined,
               };
             })
-            .filter((p) => Boolean(p.url));
+            .filter((item) => Boolean(item.url));
 
           onResult(placeId, {
             loading: false,
             errorMsg: '',
-            rating: typeof place.rating === 'number' ? place.rating : undefined,
+            displayName: p.displayName || undefined,
+            rating: typeof p.rating === 'number' ? p.rating : undefined,
             userRatingCount:
-              typeof place.userRatingCount === 'number' ? place.userRatingCount : undefined,
-            googleMapsUri: place.googleMapsURI || undefined,
+              typeof p.userRatingCount === 'number' ? p.userRatingCount : undefined,
+            googleMapsUri: p.googleMapsURI || undefined,
             photos,
           });
         })

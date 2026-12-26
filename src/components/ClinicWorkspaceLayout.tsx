@@ -106,13 +106,16 @@ function ClinicSidebarBody({
                 </p>
                 {organizations.length > 1 ? (
                   <Select value={activeOrg.id} onValueChange={setSelectedOrgId}>
-                    <SelectTrigger className="mt-1.5 h-8 text-xs font-medium bg-sidebar-accent border-sidebar-border text-sidebar-foreground focus:ring-sidebar-primary">
+                    <SelectTrigger
+                      title={activeOrg.name}
+                      className="mt-1.5 h-8 w-full max-w-full overflow-hidden text-xs font-medium bg-sidebar-accent border-sidebar-border text-sidebar-foreground focus:ring-sidebar-primary [&>span]:truncate [&>span]:min-w-0 [&>span]:block [&>span]:text-left"
+                    >
                       <SelectValue placeholder="Select organization" />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="max-w-[260px]">
                       {organizations.map((o) => (
-                        <SelectItem key={o.id} value={o.id}>
-                          {o.name}
+                        <SelectItem key={o.id} value={o.id} title={o.name}>
+                          <span className="block truncate max-w-[210px]">{o.name}</span>
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -163,13 +166,22 @@ function ClinicSidebarBody({
                   value={activeClinic?.id || ''}
                   onValueChange={setSelectedClinicId}
                 >
-                  <SelectTrigger className="h-8 text-xs font-medium bg-sidebar-accent border-sidebar-border text-sidebar-foreground focus:ring-sidebar-primary">
+                  <SelectTrigger
+                    title={activeClinic ? `${activeClinic.name} (${activeClinic.city})` : undefined}
+                    className="h-8 w-full max-w-full overflow-hidden text-xs font-medium bg-sidebar-accent border-sidebar-border text-sidebar-foreground focus:ring-sidebar-primary [&>span]:truncate [&>span]:min-w-0 [&>span]:block [&>span]:text-left"
+                  >
                     <SelectValue placeholder="Select location" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[260px]">
                     {scopedClinics.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.name} ({c.city})
+                      <SelectItem
+                        key={c.id}
+                        value={c.id}
+                        title={`${c.name} (${c.city})`}
+                      >
+                        <span className="block truncate max-w-[210px]">
+                          {c.name} ({c.city})
+                        </span>
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -256,8 +268,40 @@ export function ClinicWorkspaceLayout({ title, subtitle, children, allowWithoutO
     signInWithGoogle,
     refreshUserData,
   } = useAuth();
-  const [selectedOrgId, setSelectedOrgId] = useState<string>('');
-  const [selectedClinicId, setSelectedClinicId] = useState<string>('');
+  const [selectedOrgId, setSelectedOrgIdState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('getmydoctor_active_org_id') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [selectedClinicId, setSelectedClinicIdState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('getmydoctor_active_clinic_id') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const setSelectedOrgId = (id: string) => {
+    setSelectedOrgIdState(id);
+    try {
+      if (id) localStorage.setItem('getmydoctor_active_org_id', id);
+      else localStorage.removeItem('getmydoctor_active_org_id');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const setSelectedClinicId = (id: string) => {
+    setSelectedClinicIdState(id);
+    try {
+      if (id) localStorage.setItem('getmydoctor_active_clinic_id', id);
+      else localStorage.removeItem('getmydoctor_active_clinic_id');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const activeOrg =
     organizations.find((o) => o.id === selectedOrgId) || organizations[0] || null;

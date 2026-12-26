@@ -7,6 +7,7 @@ import {
   isCustomImageKey,
   isGoogleImageKey,
 } from '../lib/assets';
+import { hasGoogleMapsKey } from '../lib/mapsUtils';
 import {
   GooglePlaceRatingsBatchFetcher,
   type GooglePlaceRatingState,
@@ -173,12 +174,17 @@ export function ClinicCoverPhotoPicker({
       {/* Mode Content */}
       {mode === 'google' && (
         <div className="space-y-2.5">
-          {!trimmedPlaceId ? (
+          {!hasGoogleMapsKey() ? (
+            <p className="text-xs text-destructive rounded-xl bg-destructive/10 border border-destructive/20 p-3">
+              Google Maps API key (<span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>) is
+              not configured, so live Google photos cannot be fetched.
+            </p>
+          ) : !trimmedPlaceId ? (
             <p className="text-xs text-muted-foreground rounded-xl bg-card border border-border p-3">
               Select or paste a Google Maps location link above to preview and pick the clinic&apos;s
               Google photos.
             </p>
-          ) : googleState?.loading ? (
+          ) : !googleState || googleState.loading ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground p-3 rounded-xl bg-card border border-border">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
               Fetching photos from Google Maps...
@@ -225,15 +231,35 @@ export function ClinicCoverPhotoPicker({
                 database.
               </p>
             </>
-          ) : googleState?.errorMsg ? (
+          ) : googleState.errorMsg ? (
             <p className="text-xs text-destructive rounded-xl bg-destructive/10 border border-destructive/20 p-3">
               {googleState.errorMsg}
             </p>
           ) : (
-            <p className="text-xs text-muted-foreground rounded-xl bg-card border border-border p-3">
-              No Google Maps photos found for this place yet. The clinic card will fall back to a
-              built-in clinic photo until photos are available or you upload one.
-            </p>
+            <div className="text-xs text-muted-foreground rounded-xl bg-card border border-border p-3 space-y-1">
+              <p className="font-medium text-foreground">
+                Google returned 0 photos for{' '}
+                {googleState.displayName ? (
+                  <span>&ldquo;{googleState.displayName}&rdquo;</span>
+                ) : (
+                  'this listing'
+                )}
+                {typeof googleState.rating === 'number'
+                  ? ` (${googleState.rating.toFixed(1)}★${
+                      typeof googleState.userRatingCount === 'number'
+                        ? ` · ${googleState.userRatingCount.toLocaleString('en-IN')} reviews`
+                        : ''
+                    })`
+                  : ''}
+                .
+              </p>
+              <p>
+                Either this Google listing has no photos uploaded yet, or the pasted link matched a
+                bare address pin instead of the clinic&apos;s Google Business Profile. Try searching
+                the clinic name directly in the Google Maps search box above.
+              </p>
+              <p className="text-[11px] font-mono opacity-80">Place ID: {trimmedPlaceId}</p>
+            </div>
           )}
         </div>
       )}
