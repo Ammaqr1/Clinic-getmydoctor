@@ -93,7 +93,7 @@ export function ClinicPhotoCarousel({
   };
 
   return (
-    <div className={`relative w-full h-full overflow-hidden bg-muted group/carousel ${className}`}>
+    <div className={`absolute inset-0 w-full h-full overflow-hidden bg-muted group/carousel ${className}`}>
       <img
         src={displaySrc}
         alt={alt}

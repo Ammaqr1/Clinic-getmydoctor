@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ImagePlus, Loader2, Sparkles, Star, Upload, X } from 'lucide-react';
-import { MAX_CLINIC_PHOTOS } from '../lib/clinicPhotos';
+import { MAX_CLINIC_PHOTOS, isStoredClinicPhoto } from '../lib/clinicPhotos';
 import {
   CLINIC_IMAGE_PRESETS,
   getClinicImage,
@@ -66,8 +66,8 @@ export function ClinicCoverPhotoPicker({
 }) {
   const inferredMode: PhotoMode = photoUrls.length > 0 ? 'google' : inferMode(imageKey);
   const [selectedMode, setSelectedMode] = useState<PhotoMode>(inferredMode);
-  const mode = inferredMode === 'custom' ? 'custom' : selectedMode;
-    const [googleStateMap, setGoogleStateMap] = useState<Record<string, GooglePlaceRatingState>>({});
+  const mode = selectedMode;
+  const [googleStateMap, setGoogleStateMap] = useState<Record<string, GooglePlaceRatingState>>({});
   const [uploadError, setUploadError] = useState('');
   const [customUrlInput, setCustomUrlInput] = useState(
     isCustomImageKey(imageKey) && imageKey.startsWith('http') ? imageKey : ''
@@ -75,9 +75,20 @@ export function ClinicCoverPhotoPicker({
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const trimmedPlaceId = (placeId || '').trim();
+  // Once photos are saved in Supabase, don't hit Google again unless the owner asks.
+  const hasSavedPhotos = photoUrls.some(isStoredClinicPhoto);
+  const [refetchRequested, setRefetchRequested] = useState(false);
+  const showGoogleGrid = !hasSavedPhotos || refetchRequested;
+  // After a save, pending Google URLs become stored URLs: collapse back to the saved view.
+  const hadPending = useRef(false);
+  const hasPending = photoUrls.some((u) => !isStoredClinicPhoto(u));
+  useEffect(() => {
+    if (hadPending.current && !hasPending && photoUrls.length > 0) setRefetchRequested(false);
+    hadPending.current = hasPending;
+  }, [hasPending, photoUrls.length]);
   const placeIds = useMemo(
-    () => (trimmedPlaceId ? [trimmedPlaceId] : []),
-    [trimmedPlaceId]
+    () => (trimmedPlaceId && showGoogleGrid ? [trimmedPlaceId] : []),
+    [trimmedPlaceId, showGoogleGrid]
   );
 
   const handleGoogleResult = useCallback((pid: string, next: GooglePlaceRatingState) => {
@@ -97,6 +108,7 @@ export function ClinicCoverPhotoPicker({
       }
       const dataUrl = await compressImageToDataUrl(file);
       setCustomUrlInput('');
+      onPhotoUrlsChange([]);
       onChange(dataUrl);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Unable to load image.');
@@ -142,7 +154,6 @@ export function ClinicCoverPhotoPicker({
           type="button"
           onClick={() => {
             setSelectedMode('custom');
-            onPhotoUrlsChange([]);
           }}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
             mode === 'custom'
@@ -157,8 +168,6 @@ export function ClinicCoverPhotoPicker({
           type="button"
           onClick={() => {
             setSelectedMode('preset');
-            onPhotoUrlsChange([]);
-            onChange(CLINIC_IMAGE_PRESETS[0].key);
           }}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
             mode === 'preset'
@@ -222,8 +231,35 @@ export function ClinicCoverPhotoPicker({
         </div>
       )}
 
-      {mode === 'google' && (
+      {mode === 'google' && !showGoogleGrid && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3">
+          <p className="text-[11px] text-muted-foreground">
+            These photos are saved in your clinic&apos;s storage. No need to fetch from Google
+            again unless you want to change them.
+          </p>
+          <button
+            type="button"
+            onClick={() => setRefetchRequested(true)}
+            disabled={!trimmedPlaceId || !hasGoogleMapsKey()}
+            className="px-3 py-1.5 text-xs font-medium rounded-xl border border-border bg-background hover:bg-muted cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Fetch photos from Google again
+          </button>
+        </div>
+      )}
+
+      {mode === 'google' && showGoogleGrid && (
         <div className="space-y-2.5">
+          {hasSavedPhotos && (
+            <button
+              type="button"
+              onClick={() => setRefetchRequested(false)}
+              className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+            >
+              ← Back to saved photos only
+            </button>
+          )}
           {!hasGoogleMapsKey() ? (
             <p className="text-xs text-destructive rounded-xl bg-destructive/10 border border-destructive/20 p-3">
               Google Maps API key (<span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>) is
@@ -381,6 +417,7 @@ export function ClinicCoverPhotoPicker({
                   return;
                 }
                 setUploadError('');
+                onPhotoUrlsChange([]);
                 onChange(trimmed);
               }}
               className="px-3 py-1.5 text-xs font-medium rounded-xl border border-border bg-card hover:bg-muted cursor-pointer"

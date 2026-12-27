@@ -245,7 +245,7 @@ export function LandingPage() {
                     to={`/c/${clinic.slug}`}
                     className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
                   >
-                    <div className="aspect-[4/3] bg-muted overflow-hidden">
+                    <div className="relative aspect-[4/3] bg-muted overflow-hidden">
                       <ClinicPhotoCarousel
                         imageKey={clinic.imageKey}
             photoUrls={clinic.photoUrls}

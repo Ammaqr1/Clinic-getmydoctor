@@ -668,7 +668,7 @@ export function ClinicDetailPage() {
 
       {/* Clinic Hero Card */}
       <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-soft grid grid-cols-1 lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-muted">
+        <div className="relative lg:col-span-5 aspect-[4/3] lg:aspect-auto lg:min-h-[320px] bg-muted">
           <ClinicPhotoCarousel
             imageKey={clinic.imageKey}
             photoUrls={clinic.photoUrls}

@@ -653,7 +653,7 @@ export function ClinicsDirectoryPage() {
                   key={clinic.id}
                   className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
                 >
-                  <Link to={`/c/${clinic.slug}`} className="aspect-[4/3] bg-muted overflow-hidden block">
+                  <Link to={`/c/${clinic.slug}`} className="relative aspect-[4/3] bg-muted overflow-hidden block">
                     <ClinicPhotoCarousel
                       imageKey={clinic.imageKey}
             photoUrls={clinic.photoUrls}
