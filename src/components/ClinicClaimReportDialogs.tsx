@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
 import { makeId } from '../lib/bookingEngine';
@@ -43,12 +43,41 @@ export function ClaimClinicDialog({
   const [roleAtClinic, setRoleAtClinic] = useState('Owner / Doctor');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    if (!open || !user) return;
+    setName((prev) => prev.trim() || profile?.fullName || user.displayName || '');
+    setPhone((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed || trimmed === '+91') {
+        return profile?.phone || '+91 ';
+      }
+      return prev;
+    });
+  }, [open, user, profile?.fullName, profile?.phone]);
+
+  const handleSignInToClaim = async () => {
+    setSigningIn(true);
+    setErrMsg('');
+    try {
+      await signInWithGoogle({
+        portalMode: 'clinic',
+        redirectTo: `${window.location.pathname}?claim=1`,
+      });
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Unable to start Google sign-in.';
+      setErrMsg(text);
+      toast.error(text);
+      setSigningIn(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
-      await signInWithGoogle({ portalMode: 'clinic' });
+      await handleSignInToClaim();
       return;
     }
     if (!name.trim() || phone.trim().length < 5) {
@@ -101,15 +130,26 @@ export function ClaimClinicDialog({
 
         {!user ? (
           <div className="space-y-4 py-2">
+            {errMsg && (
+              <p className="text-xs font-medium text-destructive bg-destructive/10 border border-destructive/20 rounded-xl p-3">
+                {errMsg}
+              </p>
+            )}
             <p className="text-sm text-muted-foreground">
               Sign in with Google to submit an ownership claim for <strong>{clinic.name}</strong>.
+              You&apos;ll return straight to this page to complete your request.
             </p>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                disabled={signingIn}
+              >
                 Cancel
               </Button>
-              <Button type="button" onClick={() => signInWithGoogle({ portalMode: 'clinic' })}>
-                Sign In with Google
+              <Button type="button" onClick={handleSignInToClaim} disabled={signingIn}>
+                {signingIn ? 'Redirecting...' : 'Sign In with Google'}
               </Button>
             </DialogFooter>
           </div>
@@ -204,6 +244,12 @@ export function ReportClinicDialog({
   const [reporterContact, setReporterContact] = useState(profile?.phone || user?.email || '');
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    if (!open || !user) return;
+    setReporterName((prev) => prev.trim() || profile?.fullName || user.displayName || '');
+    setReporterContact((prev) => prev.trim() || profile?.phone || user.email || '');
+  }, [open, user, profile?.fullName, profile?.phone]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

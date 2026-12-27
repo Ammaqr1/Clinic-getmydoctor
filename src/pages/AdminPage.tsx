@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { Check, RefreshCw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
@@ -61,6 +61,8 @@ export function AdminPage() {
         setReports([]);
       } else {
         setMigrationMissing(false);
+        if (claimsRes.error) throw claimsRes.error;
+        if (reportsRes.error) throw reportsRes.error;
         setClaims(camelize<ClinicClaim[]>(claimsRes.data ?? []));
         setReports(camelize<ClinicReport[]>(reportsRes.data ?? []));
       }
@@ -227,6 +229,15 @@ export function AdminPage() {
             resolve wrong-info reports.
           </p>
         </div>
+        <button
+          type="button"
+          disabled={loading || busy}
+          onClick={() => void loadAll()}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-xl hover:bg-muted cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
       </div>
 
       {migrationMissing && (
@@ -355,8 +366,12 @@ export function AdminPage() {
         <TabsContent value="claims">
           <div className="bg-card border border-border rounded-2xl overflow-x-auto shadow-soft">
             {claims.length === 0 ? (
-              <div className="p-10 text-center text-sm text-muted-foreground">
-                No clinic claim requests yet.
+              <div className="p-10 text-center space-y-1.5">
+                <p className="text-sm font-medium text-foreground">No clinic claim requests yet.</p>
+                <p className="text-xs text-muted-foreground">
+                  Requesters must open an unclaimed clinic page, sign in, and submit the Claim This
+                  Clinic form for requests to appear here.
+                </p>
               </div>
             ) : (
               <table className="w-full text-sm">

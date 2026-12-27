@@ -37,6 +37,8 @@ export interface SignInOptions {
   fullName?: string;
   phone?: string;
   city?: string;
+  /** Safe same-origin relative path to return to after Google sign-in (e.g. /clinics/my-clinic?claim=1). */
+  redirectTo?: string;
 }
 
 export interface OrgSignupDraft {
@@ -47,6 +49,50 @@ export interface OrgSignupDraft {
 const PORTAL_STORAGE_KEY = 'clinicq_portal_mode';
 const ORG_DRAFT_STORAGE_KEY = 'clinicq_org_signup_draft';
 const PENDING_PROFILE_KEY = 'clinicq_pending_profile';
+const POST_AUTH_REDIRECT_KEY = 'clinicq_post_auth_redirect';
+const POST_AUTH_REDIRECT_TTL_MS = 15 * 60 * 1000;
+
+export function isSafeInternalPath(path: string | null | undefined): path is string {
+  return Boolean(path && path.startsWith('/') && !path.startsWith('//') && !path.includes('\\'));
+}
+
+export function savePostAuthRedirect(path: string | null): void {
+  try {
+    if (!isSafeInternalPath(path)) {
+      localStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+      return;
+    }
+    localStorage.setItem(
+      POST_AUTH_REDIRECT_KEY,
+      JSON.stringify({ path, expiresAt: Date.now() + POST_AUTH_REDIRECT_TTL_MS })
+    );
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function readPostAuthRedirect(): string | null {
+  try {
+    const raw = localStorage.getItem(POST_AUTH_REDIRECT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { path?: string; expiresAt?: number };
+    if (!parsed?.path || !parsed.expiresAt || Date.now() > parsed.expiresAt) {
+      localStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+      return null;
+    }
+    return isSafeInternalPath(parsed.path) ? parsed.path : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPostAuthRedirect(): void {
+  try {
+    localStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+  } catch {
+    // ignore storage failures
+  }
+}
 
 function readStoredPortalMode(): PortalMode | null {
   try {
@@ -318,11 +364,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // ignore storage failures
       }
 
-      // Preserve ?redirect= so the sign-in page can send the user on after Google returns.
+      // Preserve ?redirect= (or explicit options.redirectTo) so /signin can return the user after Google returns.
       const here = new URL(window.location.href);
       const back = new URL('/signin', window.location.origin);
-      const redirect = here.searchParams.get('redirect');
-      if (redirect) back.searchParams.set('redirect', redirect);
+      const requestedRedirect = isSafeInternalPath(options?.redirectTo)
+        ? options.redirectTo
+        : here.searchParams.get('redirect');
+      const redirect = isSafeInternalPath(requestedRedirect) ? requestedRedirect : null;
+      if (redirect) {
+        back.searchParams.set('redirect', redirect);
+        savePostAuthRedirect(redirect);
+      } else {
+        clearPostAuthRedirect();
+      }
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -338,6 +392,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     setPortalMode(null);
     saveOrgSignupDraft(null);
+    clearPostAuthRedirect();
     try {
       sessionStorage.removeItem(PENDING_PROFILE_KEY);
     } catch {

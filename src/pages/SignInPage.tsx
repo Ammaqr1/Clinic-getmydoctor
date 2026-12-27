@@ -10,8 +10,23 @@ import {
   Receipt,
   UserRound,
 } from 'lucide-react';
-import { saveOrgSignupDraft, useAuth, type PortalMode } from '../context/AuthContext';
+import {
+  clearPostAuthRedirect,
+  isSafeInternalPath,
+  readPostAuthRedirect,
+  saveOrgSignupDraft,
+  useAuth,
+  type PortalMode,
+} from '../context/AuthContext';
 import { BrandLogo } from '../components/BrandLogo';
+
+function isClinicWorkspacePath(path: string): boolean {
+  return path === '/clinic' || path.startsWith('/clinic/');
+}
+
+function isPublicClinicPath(path: string): boolean {
+  return path.startsWith('/clinics/');
+}
 
 type AuthTab = 'signin' | 'signup';
 
@@ -30,14 +45,17 @@ export function SignInPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const redirectParam = searchParams.get('redirect');
+  const rawRedirectParam = searchParams.get('redirect');
+  const redirectParam = isSafeInternalPath(rawRedirectParam)
+    ? rawRedirectParam
+    : readPostAuthRedirect();
   const asParam = searchParams.get('as');
   const modeParam = searchParams.get('mode');
 
   const initialRole: PortalMode | null =
     asParam === 'patient' || asParam === 'clinic'
       ? asParam
-      : redirectParam?.startsWith('/clinic')
+      : redirectParam && isClinicWorkspacePath(redirectParam)
       ? 'clinic'
       : redirectParam?.startsWith('/app')
       ? 'patient'
@@ -72,17 +90,24 @@ export function SignInPage() {
   useEffect(() => {
     if (!authReady || !user || loadingData) return;
     if (asParam === 'patient' || asParam === 'clinic') return;
+    if (redirectParam && isPublicClinicPath(redirectParam)) {
+      clearPostAuthRedirect();
+      navigate(redirectParam, { replace: true });
+      return;
+    }
     if (portalMode === 'patient') {
       const target =
-        redirectParam && !redirectParam.startsWith('/clinic') ? redirectParam : '/app/visits';
+        redirectParam && !isClinicWorkspacePath(redirectParam) ? redirectParam : '/app/visits';
+      clearPostAuthRedirect();
       navigate(target, { replace: true });
     } else if (portalMode === 'clinic') {
       const target =
-        redirectParam && redirectParam.startsWith('/clinic')
+        redirectParam && isClinicWorkspacePath(redirectParam)
           ? redirectParam
           : organizations.length > 0
           ? '/clinic/reception'
           : '/clinic/settings';
+      clearPostAuthRedirect();
       navigate(target, { replace: true });
     }
   }, [authReady, user, loadingData, portalMode, organizations.length, asParam, redirectParam, navigate]);
@@ -91,13 +116,18 @@ export function SignInPage() {
     setErrorMsg('');
     if (user) {
       setPortalMode(role);
+      clearPostAuthRedirect();
+      if (redirectParam && isPublicClinicPath(redirectParam)) {
+        navigate(redirectParam, { replace: true });
+        return;
+      }
       if (role === 'patient') {
         const target =
-          redirectParam && !redirectParam.startsWith('/clinic') ? redirectParam : '/app/visits';
+          redirectParam && !isClinicWorkspacePath(redirectParam) ? redirectParam : '/app/visits';
         navigate(target, { replace: true });
       } else {
         const target =
-          redirectParam && redirectParam.startsWith('/clinic')
+          redirectParam && isClinicWorkspacePath(redirectParam)
             ? redirectParam
             : organizations.length > 0
             ? '/clinic/reception'
@@ -151,13 +181,16 @@ export function SignInPage() {
             : undefined,
       });
 
-      if (selectedRole === 'patient') {
+      clearPostAuthRedirect();
+      if (redirectParam && isPublicClinicPath(redirectParam)) {
+        navigate(redirectParam, { replace: true });
+      } else if (selectedRole === 'patient') {
         const target =
-          redirectParam && !redirectParam.startsWith('/clinic') ? redirectParam : '/app/visits';
+          redirectParam && !isClinicWorkspacePath(redirectParam) ? redirectParam : '/app/visits';
         navigate(target, { replace: true });
       } else {
         const target =
-          redirectParam && redirectParam.startsWith('/clinic')
+          redirectParam && isClinicWorkspacePath(redirectParam)
             ? redirectParam
             : authTab === 'signup' || !hasOrg
             ? '/clinic/settings'

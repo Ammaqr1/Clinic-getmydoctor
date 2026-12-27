@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Clock, ExternalLink, Flag, Info, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
 import { supabase } from '../lib/supabase';
@@ -89,8 +89,11 @@ async function fetchMyBookings(clinicId: string, uid: string): Promise<MyBooking
 export function ClinicDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     user,
+    authReady,
+    loadingData,
     profile,
     familyMembers,
     consents,
@@ -102,6 +105,7 @@ export function ClinicDetailPage() {
   const [claimOpen, setClaimOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [claimSubmitted, setClaimSubmitted] = useState(false);
+  const [claimCheckDone, setClaimCheckDone] = useState(false);
 
   const [clinic, setClinic] = useState<Clinic | null>(null);
   const [doctors, setDoctors] = useState<DoctorClinic[]>([]);
@@ -252,6 +256,64 @@ export function ClinicDetailPage() {
     }
     fetchMyBookings(clinic.id, user.uid).then(setMyAppts).catch((e) => console.error(e));
   }, [clinic?.id, user?.uid]);
+
+  // Check if the signed-in user already has a pending claim for this clinic.
+  useEffect(() => {
+    let active = true;
+    if (!clinic || clinic.isClaimed !== false || !user) {
+      setClaimSubmitted(false);
+      setClaimCheckDone(Boolean(clinic));
+      return;
+    }
+    setClaimCheckDone(false);
+    supabase
+      .from('clinic_claims')
+      .select('id')
+      .eq('clinic_id', clinic.id)
+      .eq('user_id', user.uid)
+      .eq('status', 'pending')
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (!error && data) {
+          setClaimSubmitted(true);
+        }
+        setClaimCheckDone(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [clinic?.id, clinic?.isClaimed, user?.uid]);
+
+  // Auto-open the claim form when returning from Google sign-in (?claim=1).
+  useEffect(() => {
+    if (searchParams.get('claim') !== '1') return;
+    if (!authReady || loadingData || !clinic) return;
+    if (user && !claimCheckDone) return;
+
+    const isOwnerOrMember =
+      Boolean(user) &&
+      (clinic.ownerId === user?.uid ||
+        memberships.some((m) => m.orgId === clinic.orgId && m.isActive));
+
+    if (clinic.isClaimed === false && !isOwnerOrMember && !claimSubmitted) {
+      setClaimOpen(true);
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.delete('claim');
+    setSearchParams(next, { replace: true });
+  }, [
+    searchParams,
+    setSearchParams,
+    authReady,
+    loadingData,
+    clinic,
+    user,
+    memberships,
+    claimSubmitted,
+    claimCheckDone,
+  ]);
 
   // Sessions that already ended today are not offered any more.
   const liveSessions = useMemo(() => {
@@ -615,7 +677,7 @@ export function ClinicDetailPage() {
                 onClick={() => setClaimOpen(true)}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                {claimSubmitted ? 'Claim Submitted' : 'Claim This Clinic'}
+                {claimSubmitted ? 'Claim Pending Review' : 'Claim This Clinic'}
               </Button>
             </div>
           </div>
