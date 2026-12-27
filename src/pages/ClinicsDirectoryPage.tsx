@@ -642,6 +642,9 @@ export function ClinicsDirectoryPage() {
                       {clinic.city}
                       {clinic.area ? ` · ${clinic.area}` : ''}
                       {hasToday ? ' · Open today' : ''}
+                      {clinic.isClaimed === false ? (
+                        <span className="text-warning font-medium"> · Unclaimed</span>
+                      ) : null}
                     </p>
                     {typeof dist === 'number' && (
                       <span className="text-xs font-mono tabular-nums font-semibold text-primary shrink-0">

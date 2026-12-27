@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Clock, ExternalLink, MapPin, Phone } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, ExternalLink, Flag, Info, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
@@ -10,6 +10,8 @@ import { DoctorAvatar } from '../components/DoctorAvatar';
 import { PatientPicker } from '../components/PatientPicker';
 import { ClinicReviewsSection } from '../components/ClinicReviewsSection';
 import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
+import { ClaimClinicDialog, ReportClinicDialog } from '../components/ClinicClaimReportDialogs';
+import { Button } from '../components/ui/button';
 import {
   GooglePlaceRatingsBatchFetcher,
   GoogleRatingInline,
@@ -87,7 +89,19 @@ async function fetchMyBookings(clinicId: string, uid: string): Promise<MyBooking
 export function ClinicDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
-  const { user, profile, familyMembers, consents, isPlatformAdmin, signInWithGoogle, refreshUserData } = useAuth();
+  const {
+    user,
+    profile,
+    familyMembers,
+    consents,
+    memberships,
+    isPlatformAdmin,
+    signInWithGoogle,
+    refreshUserData,
+  } = useAuth();
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [claimSubmitted, setClaimSubmitted] = useState(false);
 
   const [clinic, setClinic] = useState<Clinic | null>(null);
   const [doctors, setDoctors] = useState<DoctorClinic[]>([]);
@@ -564,6 +578,60 @@ export function ClinicDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Unclaimed Public Listing Notice — NEVER shown on clinics created by an org owner or to the clinic's own members */}
+      {clinic.isClaimed === false &&
+        clinic.ownerId !== user?.uid &&
+        !memberships.some((m) => m.orgId === clinic.orgId && m.isActive) && (
+          <div className="bg-warning/5 border border-warning/30 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <Info className="w-5 h-5 text-warning shrink-0 mt-0.5" />
+              <div className="space-y-0.5 text-xs">
+                <p className="font-semibold text-foreground text-sm">
+                  Unclaimed Listing · Listed from public information
+                </p>
+                <p className="text-muted-foreground leading-relaxed">
+                  Details like phone number, opening hours, doctors, or consultation fees may be
+                  outdated. Are you the owner or clinic manager? Claim this page to update it and
+                  manage bookings.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setReportOpen(true)}
+              >
+                <Flag className="w-3.5 h-3.5" />
+                Report Wrong Info
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={claimSubmitted}
+                onClick={() => setClaimOpen(true)}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {claimSubmitted ? 'Claim Submitted' : 'Claim This Clinic'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+      <ClaimClinicDialog
+        clinic={clinic}
+        open={claimOpen}
+        onOpenChange={setClaimOpen}
+        onSubmitted={() => setClaimSubmitted(true)}
+      />
+      <ReportClinicDialog
+        clinic={clinic}
+        open={reportOpen}
+        onOpenChange={setReportOpen}
+      />
 
       {/* Clinic Google Maps Pin & Directions */}
       {typeof clinic.latitude === 'number' &&

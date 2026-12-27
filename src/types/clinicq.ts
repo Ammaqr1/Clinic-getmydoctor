@@ -113,8 +113,44 @@ export interface Clinic {
   imageKey?: string;
   isPublished: boolean;
   verificationStatus: 'pending' | 'verified' | 'rejected';
+  isClaimed?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ClinicClaim {
+  id: string;
+  clinicId: string;
+  userId: string;
+  requesterName: string;
+  requesterEmail?: string;
+  requesterPhone: string;
+  roleAtClinic: string;
+  notes?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt?: string;
+  reviewedAt?: string;
+}
+
+export type ClinicReportIssueType =
+  | 'wrong_phone'
+  | 'wrong_hours'
+  | 'wrong_address'
+  | 'wrong_doctors'
+  | 'closed'
+  | 'other';
+
+export interface ClinicReport {
+  id: string;
+  clinicId: string;
+  userId?: string;
+  reporterName?: string;
+  reporterContact?: string;
+  issueType: ClinicReportIssueType;
+  details: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt?: string;
+  resolvedAt?: string;
 }
 
 export interface ClinicReview {

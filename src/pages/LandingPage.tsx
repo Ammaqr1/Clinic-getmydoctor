@@ -254,7 +254,12 @@ export function LandingPage() {
                 <div className="p-5 flex-1 flex flex-col justify-between">
                   <div>
                     <p className="text-xs text-muted-foreground mb-1">
-                      {clinic.city} · {clinic.area || 'Outpatient'} · Verified
+                      {clinic.city} · {clinic.area || 'Outpatient'} ·{' '}
+                      {clinic.isClaimed === false ? (
+                        <span className="text-warning font-medium">Unclaimed (public info)</span>
+                      ) : (
+                        'Verified'
+                      )}
                     </p>
                     <h3 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
                       {clinic.name}
