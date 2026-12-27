@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, Loader2, Sparkles, Upload } from 'lucide-react';
+import { Check, ImagePlus, Loader2, Sparkles, Star, Upload, X } from 'lucide-react';
+import { MAX_CLINIC_PHOTOS } from '../lib/clinicPhotos';
 import {
   CLINIC_IMAGE_PRESETS,
   getClinicImage,
-  getGooglePhotoStartIndex,
   isCustomImageKey,
   isGoogleImageKey,
 } from '../lib/assets';
@@ -54,16 +54,20 @@ export function ClinicCoverPhotoPicker({
   imageKey,
   placeId,
   onChange,
+  photoUrls,
+  onPhotoUrlsChange,
 }: {
   imageKey: string;
   placeId?: string;
   onChange: (nextKey: string) => void;
+  /** Selected gallery photos (index 0 = cover). Google URLs are copied to Supabase on save. */
+  photoUrls: string[];
+  onPhotoUrlsChange: (next: string[]) => void;
 }) {
-  const inferredMode = inferMode(imageKey);
+  const inferredMode: PhotoMode = photoUrls.length > 0 ? 'google' : inferMode(imageKey);
   const [selectedMode, setSelectedMode] = useState<PhotoMode>(inferredMode);
   const mode = inferredMode === 'custom' ? 'custom' : selectedMode;
-  const selectedGoogleIndex = getGooglePhotoStartIndex(imageKey);
-  const [googleStateMap, setGoogleStateMap] = useState<Record<string, GooglePlaceRatingState>>({});
+    const [googleStateMap, setGoogleStateMap] = useState<Record<string, GooglePlaceRatingState>>({});
   const [uploadError, setUploadError] = useState('');
   const [customUrlInput, setCustomUrlInput] = useState(
     isCustomImageKey(imageKey) && imageKey.startsWith('http') ? imageKey : ''
@@ -136,7 +140,10 @@ export function ClinicCoverPhotoPicker({
         </button>
         <button
           type="button"
-          onClick={() => setSelectedMode('custom')}
+          onClick={() => {
+            setSelectedMode('custom');
+            onPhotoUrlsChange([]);
+          }}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
             mode === 'custom'
               ? 'border-primary bg-primary/10 text-primary'
@@ -150,6 +157,7 @@ export function ClinicCoverPhotoPicker({
           type="button"
           onClick={() => {
             setSelectedMode('preset');
+            onPhotoUrlsChange([]);
             onChange(CLINIC_IMAGE_PRESETS[0].key);
           }}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
@@ -172,6 +180,48 @@ export function ClinicCoverPhotoPicker({
       />
 
       {/* Mode Content */}
+      {mode === 'google' && photoUrls.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold text-foreground">
+            Selected photos ({photoUrls.length}/{MAX_CLINIC_PHOTOS})
+          </p>
+          <div className="flex gap-2.5">
+            {photoUrls.map((url, i) => (
+              <div
+                key={url}
+                className={`relative w-28 aspect-[4/3] rounded-xl overflow-hidden border-2 ${
+                  i === 0 ? 'border-primary' : 'border-border'
+                }`}
+              >
+                <img src={url} alt={`Selected photo ${i + 1}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                {i === 0 ? (
+                  <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold">
+                    Cover
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    title="Make cover"
+                    onClick={() => onPhotoUrlsChange([url, ...photoUrls.filter((u) => u !== url)])}
+                    className="absolute top-1 left-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Star className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="Remove"
+                  onClick={() => onPhotoUrlsChange(photoUrls.filter((u) => u !== url))}
+                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {mode === 'google' && (
         <div className="space-y-2.5">
           {!hasGoogleMapsKey() ? (
@@ -192,18 +242,30 @@ export function ClinicCoverPhotoPicker({
           ) : googlePhotos.length > 0 ? (
             <>
               <p className="text-[11px] text-muted-foreground">
-                Click any photo to set it as the first cover photo (card DP). All{' '}
-                {googlePhotos.length} photos will appear in the live carousel.
+                Pick up to {MAX_CLINIC_PHOTOS} photos. The first one is the cover (card DP); use the
+                star to change it. Selected photos are saved to your clinic&apos;s storage when you
+                click Update.
               </p>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                 {googlePhotos.map((photo, idx) => {
-                  const selected =
-                    idx === (selectedGoogleIndex < googlePhotos.length ? selectedGoogleIndex : 0);
+                  const pos = photoUrls.indexOf(photo.url);
+                  const selected = pos >= 0;
                   return (
                     <button
                       key={`${photo.url}-${idx}`}
                       type="button"
-                      onClick={() => onChange(idx === 0 ? 'google' : `google:${idx}`)}
+                      onClick={() => {
+                        if (selected) {
+                          onPhotoUrlsChange(photoUrls.filter((u) => u !== photo.url));
+                        } else if (photoUrls.length >= MAX_CLINIC_PHOTOS) {
+                          setUploadError(`You can select up to ${MAX_CLINIC_PHOTOS} photos. Deselect one first.`);
+                          return;
+                        } else {
+                          onPhotoUrlsChange([...photoUrls, photo.url]);
+                        }
+                        setUploadError('');
+                        onChange('google');
+                      }}
                       className={`relative aspect-[4/3] rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
                         selected
                           ? 'border-primary ring-2 ring-primary/25'
@@ -219,17 +281,16 @@ export function ClinicCoverPhotoPicker({
                       {selected && (
                         <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold inline-flex items-center gap-0.5 shadow-sm">
                           <Check className="w-2.5 h-2.5" />
-                          Cover
+                          {pos === 0 ? 'Cover' : pos + 1}
                         </span>
                       )}
                     </button>
                   );
                 })}
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Photos are fetched live from Google Maps and never permanently stored in the
-                database.
-              </p>
+              {uploadError && (
+                <p className="text-[11px] font-medium text-destructive">{uploadError}</p>
+              )}
             </>
           ) : googleState.errorMsg ? (
             <p className="text-xs text-destructive rounded-xl bg-destructive/10 border border-destructive/20 p-3">
@@ -272,7 +333,10 @@ export function ClinicCoverPhotoPicker({
               <button
                 key={preset.key}
                 type="button"
-                onClick={() => onChange(preset.key)}
+                onClick={() => {
+                  onPhotoUrlsChange([]);
+                  onChange(preset.key);
+                }}
                 className={`relative aspect-[4/3] rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
                   selected
                     ? 'border-primary ring-2 ring-primary/25'

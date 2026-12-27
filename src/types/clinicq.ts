@@ -112,6 +112,8 @@ export interface Clinic {
   cutoffMinutes: number;
   walkinReservePct: number;
   imageKey?: string;
+  /** Gallery photos in Supabase Storage (max 3, index 0 = cover). */
+  photoUrls?: string[];
   isPublished: boolean;
   verificationStatus: 'pending' | 'verified' | 'rejected';
   isClaimed?: boolean;

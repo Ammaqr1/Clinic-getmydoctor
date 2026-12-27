@@ -671,6 +671,7 @@ export function ClinicDetailPage() {
         <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-muted">
           <ClinicPhotoCarousel
             imageKey={clinic.imageKey}
+            photoUrls={clinic.photoUrls}
             alt={clinic.name}
             googlePhotos={googleRatingState.photos}
             onLoadGooglePhotos={clinic.placeId && hasGoogleMapsKey() ? handleRequestGoogleLoad : undefined}

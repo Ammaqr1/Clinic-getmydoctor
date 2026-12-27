@@ -11,6 +11,7 @@ import {
   type ClinicLocationValue,
 } from '../../components/ClinicLocationPicker';
 import { ClinicCoverPhotoPicker } from '../../components/ClinicCoverPhotoPicker';
+import { persistClinicPhotos } from '../../lib/clinicPhotos';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -35,6 +36,7 @@ interface ClinicDraft {
   walkinPct: number;
   location: ClinicLocationValue;
   imageKey: string;
+  photoUrls: string[];
 }
 
 function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
@@ -51,6 +53,7 @@ function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
     walkinPct: 20,
     location: { mapUrl: '' },
     imageKey: 'google',
+    photoUrls: [],
   };
 }
 
@@ -214,6 +217,8 @@ function ClinicFormFields({
         imageKey={draft.imageKey}
         placeId={draft.location.placeId}
         onChange={(imageKey) => onChange((prev) => ({ ...prev, imageKey }))}
+        photoUrls={draft.photoUrls}
+        onPhotoUrlsChange={(photoUrls) => onChange((prev) => ({ ...prev, photoUrls }))}
       />
     </div>
   );
@@ -262,6 +267,7 @@ function ClinicSettingsContent({
             placeId: clinic.placeId,
           },
           imageKey: clinic.imageKey || 'bengaluru',
+          photoUrls: clinic.photoUrls ?? [],
         }
       : makeEmptyDraft(signupDraft?.city || 'Kochi')
   );
@@ -305,6 +311,7 @@ function ClinicSettingsContent({
           placeId: clinic.placeId,
         },
         imageKey: clinic.imageKey || 'bengaluru',
+        photoUrls: clinic.photoUrls ?? [],
       });
     }
   }, [clinic?.id]);
@@ -393,6 +400,15 @@ function ClinicSettingsContent({
     });
     if (error) throw new Error(error.message);
 
+    if (draft.photoUrls.length > 0) {
+      const stored = await persistClinicPhotos(cid, draft.photoUrls);
+      const { error: pErr } = await supabase
+        .from('clinics')
+        .update({ photo_urls: stored, image_key: 'google' })
+        .eq('id', cid);
+      if (pErr) throw new Error(pErr.message);
+    }
+
     if (isPlatformAdmin) {
       const { error: vErr } = await supabase.rpc('admin_set_clinic_verification', {
         p_clinic: cid,
@@ -431,9 +447,16 @@ function ClinicSettingsContent({
           Number.isFinite(editDraft.location.longitude);
         const trimmedPlaceId = (editDraft.location.placeId || '').trim();
 
+        const storedPhotos = await persistClinicPhotos(
+          clinic.id,
+          editDraft.photoUrls,
+          clinic.photoUrls ?? []
+        );
+
         const { error } = await supabase
           .from('clinics')
           .update({
+            photo_urls: storedPhotos,
             name: editDraft.name.trim(),
             address: editDraft.address.trim(),
             city: editDraft.city.trim(),
@@ -452,6 +475,8 @@ function ClinicSettingsContent({
           })
           .eq('id', clinic.id);
         if (error) throw new Error(error.message);
+        // Use the stored Supabase URLs from now on, so saved photos are never re-fetched from Google.
+        setEditDraft((prev) => ({ ...prev, photoUrls: storedPhotos }));
         const okMsg = 'Clinic settings and Google Maps location updated.';
         setMsg(okMsg);
         toast.success(okMsg);

@@ -248,6 +248,7 @@ export function LandingPage() {
                     <div className="aspect-[4/3] bg-muted overflow-hidden">
                       <ClinicPhotoCarousel
                         imageKey={clinic.imageKey}
+            photoUrls={clinic.photoUrls}
                         alt={clinic.name}
                         googlePhotos={gState?.photos}
                         compact

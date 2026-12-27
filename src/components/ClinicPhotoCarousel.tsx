@@ -19,6 +19,7 @@ export function ClinicPhotoCarousel({
   imageKey,
   alt,
   googlePhotos,
+  photoUrls,
   className = '',
   imgClassName = '',
   compact = false,
@@ -28,6 +29,8 @@ export function ClinicPhotoCarousel({
   imageKey?: string;
   alt: string;
   googlePhotos?: GooglePlacePhoto[];
+  /** Photos stored in Supabase (cover first). Takes priority over live Google photos. */
+  photoUrls?: string[];
   className?: string;
   imgClassName?: string;
   compact?: boolean;
@@ -35,6 +38,9 @@ export function ClinicPhotoCarousel({
   loadingGooglePhotos?: boolean;
 }) {
   const slides: SlideItem[] = useMemo(() => {
+    if (photoUrls && photoUrls.length > 0) {
+      return photoUrls.map((url) => ({ url, isGoogle: false }));
+    }
     const useGoogle =
       isGoogleImageKey(imageKey) && Array.isArray(googlePhotos) && googlePhotos.length > 0;
 
@@ -59,14 +65,14 @@ export function ClinicPhotoCarousel({
         isGoogle: false,
       },
     ];
-  }, [imageKey, googlePhotos]);
+  }, [imageKey, googlePhotos, photoUrls]);
 
   const [index, setIndex] = useState(0);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setIndex(0);
-  }, [imageKey, googlePhotos?.length]);
+  }, [imageKey, googlePhotos?.length, photoUrls?.length]);
 
   const total = slides.length;
   const safeIndex = total > 0 ? index % total : 0;
@@ -139,7 +145,7 @@ export function ClinicPhotoCarousel({
         </span>
       )}
 
-      {!current?.isGoogle && isGoogleImageKey(imageKey) && onLoadGooglePhotos && (
+      {!current?.isGoogle && !photoUrls?.length && isGoogleImageKey(imageKey) && onLoadGooglePhotos && (
         <button
           type="button"
           onClick={(e) => {

@@ -656,6 +656,7 @@ export function ClinicsDirectoryPage() {
                   <Link to={`/c/${clinic.slug}`} className="aspect-[4/3] bg-muted overflow-hidden block">
                     <ClinicPhotoCarousel
                       imageKey={clinic.imageKey}
+            photoUrls={clinic.photoUrls}
                       alt={clinic.name}
                       googlePhotos={cachedGoogle?.photos}
                       compact
