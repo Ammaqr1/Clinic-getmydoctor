@@ -31,6 +31,7 @@ interface ClinicDraft {
   specialtiesText: string;
   languagesText: string;
   openingHours: string;
+  website: string;
   walkinPct: number;
   location: ClinicLocationValue;
   imageKey: string;
@@ -46,10 +47,24 @@ function makeEmptyDraft(defaultCity = 'Kochi'): ClinicDraft {
     specialtiesText: 'General Medicine, Pediatrics',
     languagesText: 'English, Malayalam',
     openingHours: 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
+    website: '',
     walkinPct: 20,
     location: { mapUrl: '' },
     imageKey: 'google',
   };
+}
+
+function normalizeOptionalWebsite(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function ClinicFormFields({
@@ -167,6 +182,18 @@ function ClinicFormFields({
             className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl font-mono"
           />
         </div>
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-semibold text-foreground mb-1">
+            Website (optional)
+          </label>
+          <input
+            type="url"
+            value={draft.website}
+            onChange={(e) => onChange((prev) => ({ ...prev, website: e.target.value }))}
+            placeholder="https://exampleclinic.com"
+            className="w-full px-3 py-2 text-sm bg-background border border-input rounded-xl"
+          />
+        </div>
       </div>
 
       <ClinicLocationPicker
@@ -226,6 +253,7 @@ function ClinicSettingsContent({
           languagesText: clinic.languages.join(', ') || 'English, Malayalam',
           openingHours:
             clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
+          website: clinic.website || '',
           walkinPct: clinic.walkinReservePct ?? 20,
           location: {
             mapUrl: clinic.mapUrl || '',
@@ -268,6 +296,7 @@ function ClinicSettingsContent({
         languagesText: clinic.languages.join(', ') || 'English, Malayalam',
         openingHours:
           clinic.openingHours || 'Mon–Sat · 10:00 AM – 01:00 PM, 05:00 PM – 08:00 PM',
+        website: clinic.website || '',
         walkinPct: clinic.walkinReservePct ?? 20,
         location: {
           mapUrl: clinic.mapUrl || '',
@@ -350,6 +379,7 @@ function ClinicSettingsContent({
       specialties: specs.length > 0 ? specs : ['General Medicine'],
       languages: langs.length > 0 ? langs : ['English'],
       opening_hours: draft.openingHours.trim() || null,
+      website: normalizeOptionalWebsite(draft.website),
       booking_window_days: 14,
       cutoff_minutes: 30,
       walkin_reserve_pct: Number(draft.walkinPct),
@@ -412,6 +442,7 @@ function ClinicSettingsContent({
             specialties: specs,
             languages: langs,
             opening_hours: editDraft.openingHours.trim() || null,
+            website: normalizeOptionalWebsite(editDraft.website),
             walkin_reserve_pct: Number(editDraft.walkinPct),
             image_key: editDraft.imageKey || 'bengaluru',
             map_url: trimmedMapUrl || null,

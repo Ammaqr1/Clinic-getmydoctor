@@ -104,6 +104,7 @@ export interface Clinic {
   languages: string[];
   openingHours?: string;
   mapUrl?: string;
+  website?: string;
   latitude?: number;
   longitude?: number;
   placeId?: string;

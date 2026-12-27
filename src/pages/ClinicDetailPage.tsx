@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, BellRing, CheckCircle2, Clock, ExternalLink, Flag, Info, MapPin, Phone, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, BellRing, CheckCircle2, Clock, ExternalLink, Flag, Globe, Info, MapPin, Phone, ShieldCheck, Users } from 'lucide-react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
@@ -739,6 +739,18 @@ export function ClinicDetailPage() {
               days
             </p>
             <div className="flex flex-wrap items-center gap-4">
+              {clinic.website && /^https?:\/\//i.test(clinic.website.trim()) && (
+                <a
+                  href={clinic.website.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline underline-offset-4"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  Website
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
               <a
                 href={buildGoogleMapsDirectionsUrl(clinic)}
                 target="_blank"
