@@ -6,13 +6,15 @@ import { camelize } from '../lib/mappers';
 import { formatDateTimeIST } from '../lib/bookingEngine';
 import { useAuth } from '../context/AuthContext';
 import { REPORT_ISSUE_LABELS } from '../components/ClinicClaimReportDialogs';
+import { isMissingInterestTableError } from '../components/BookingInterestDialog';
+import { AdminInterestAnalytics } from '../components/AdminInterestAnalytics';
 import {
   AdminPaginationBar,
   ContactEmailCell,
   FilterToggleChip,
 } from '../components/AdminTableControls';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
-import type { Clinic, ClinicClaim, ClinicReport } from '../types/clinicq';
+import type { Clinic, ClinicBookingInterest, ClinicClaim, ClinicReport } from '../types/clinicq';
 
 type VerificationFilter = 'verified' | 'pending' | 'rejected';
 type OwnershipFilter = 'claimed' | 'unclaimed';
@@ -85,8 +87,10 @@ export function AdminPage() {
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [claims, setClaims] = useState<ClinicClaim[]>([]);
   const [reports, setReports] = useState<ClinicReport[]>([]);
+  const [interestRows, setInterestRows] = useState<ClinicBookingInterest[]>([]);
   const [profilesById, setProfilesById] = useState<Record<string, ContactProfile>>({});
   const [migrationMissing, setMigrationMissing] = useState(false);
+  const [interestMigrationMissing, setInterestMigrationMissing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -115,7 +119,7 @@ export function AdminPage() {
     setLoading(true);
     setMsg('');
     try {
-      const [loadedClinics, claimsRes, reportsRes] = await Promise.all([
+      const [loadedClinics, claimsRes, reportsRes, interestRes] = await Promise.all([
         fetchAllClinics(),
         supabase
           .from('clinic_claims')
@@ -127,12 +131,18 @@ export function AdminPage() {
           .select('*')
           .order('created_at', { ascending: false })
           .limit(1000),
+        supabase
+          .from('clinic_booking_interest')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(2000),
       ]);
 
       setClinics(loadedClinics);
 
       let loadedClaims: ClinicClaim[] = [];
       let loadedReports: ClinicReport[] = [];
+      let loadedInterest: ClinicBookingInterest[] = [];
 
       if (isMissingTableOrFnError(claimsRes.error) || isMissingTableOrFnError(reportsRes.error)) {
         setMigrationMissing(true);
@@ -144,13 +154,23 @@ export function AdminPage() {
         loadedReports = camelize<ClinicReport[]>(reportsRes.data ?? []);
       }
 
+      if (isMissingInterestTableError(interestRes.error)) {
+        setInterestMigrationMissing(true);
+      } else {
+        setInterestMigrationMissing(false);
+        if (interestRes.error) throw interestRes.error;
+        loadedInterest = camelize<ClinicBookingInterest[]>(interestRes.data ?? []);
+      }
+
       setClaims(loadedClaims);
       setReports(loadedReports);
+      setInterestRows(loadedInterest);
 
       const profileIds = [
         ...loadedClinics.map((c) => c.ownerId),
         ...loadedClaims.map((c) => c.userId),
         ...loadedReports.map((r) => r.userId || ''),
+        ...loadedInterest.map((i) => i.userId || ''),
       ];
       try {
         const profilesMap = await fetchProfilesByIds(profileIds);
@@ -206,6 +226,14 @@ export function AdminPage() {
     }
     return { verified, pending, rejected, claimed, unclaimed };
   }, [clinics]);
+
+  const interestCountsByClinic = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const row of interestRows) {
+      counts[row.clinicId] = (counts[row.clinicId] || 0) + 1;
+    }
+    return counts;
+  }, [interestRows]);
 
   const filteredClinics = useMemo(() => {
     const q = clinicSearch.trim().toLowerCase();
@@ -502,6 +530,9 @@ export function AdminPage() {
       <Tabs defaultValue="clinics" className="space-y-5">
         <TabsList>
           <TabsTrigger value="clinics">Clinics ({clinics.length})</TabsTrigger>
+          <TabsTrigger value="interest">
+            Booking Interest ({interestRows.length})
+          </TabsTrigger>
           <TabsTrigger value="claims">Claim Requests ({claimCounts.pending})</TabsTrigger>
           <TabsTrigger value="reports">Wrong-Info Reports ({reportCounts.open})</TabsTrigger>
         </TabsList>
@@ -611,6 +642,7 @@ export function AdminPage() {
                       <th className="text-left font-medium py-3 px-4">Owner Contact</th>
                       <th className="text-left font-medium py-3 px-4">Status</th>
                       <th className="text-left font-medium py-3 px-4">Ownership</th>
+                      <th className="text-right font-medium py-3 px-4">Interest</th>
                       <th className="text-right font-medium py-3 px-4">Actions</th>
                     </tr>
                   </thead>
@@ -618,6 +650,7 @@ export function AdminPage() {
                     {paginatedClinics.map((c) => {
                       const isClaimed = c.isClaimed !== false;
                       const owner = profilesById[c.ownerId];
+                      const interestCount = interestCountsByClinic[c.id] || 0;
                       return (
                         <tr key={c.id} className="hover:bg-muted/40">
                           <td className="py-3 px-4 min-w-[200px]">
@@ -664,6 +697,15 @@ export function AdminPage() {
                               )}
                               {isClaimed ? 'Claimed' : 'Unclaimed'}
                             </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            {interestCount > 0 ? (
+                              <span className="font-mono tabular-nums text-xs font-semibold text-primary">
+                                {interestCount}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground/60">—</span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
                             <button
@@ -1057,6 +1099,16 @@ export function AdminPage() {
               onPageSizeChange={setReportPageSize}
             />
           </div>
+        </TabsContent>
+
+        {/* Online Booking Interest Analytics Tab */}
+        <TabsContent value="interest">
+          <AdminInterestAnalytics
+            clinics={clinics}
+            interestRows={interestRows}
+            profilesById={profilesById}
+            migrationMissing={interestMigrationMissing}
+          />
         </TabsContent>
       </Tabs>
     </div>

@@ -153,6 +153,17 @@ export interface ClinicReport {
   resolvedAt?: string;
 }
 
+export interface ClinicBookingInterest {
+  id: string;
+  clinicId: string;
+  userId?: string;
+  patientName?: string;
+  patientContact?: string;
+  preferredNote?: string;
+  source: 'detail_page' | 'directory_card';
+  createdAt?: string;
+}
+
 export interface ClinicReview {
   id: string;
   clinicId: string;

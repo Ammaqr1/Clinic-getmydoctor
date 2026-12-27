@@ -25,7 +25,7 @@ function isClinicWorkspacePath(path: string): boolean {
 }
 
 function isPublicClinicPath(path: string): boolean {
-  return path.startsWith('/clinics/');
+  return path.startsWith('/c/') || path === '/clinics' || path.startsWith('/clinics/');
 }
 
 type AuthTab = 'signin' | 'signup';

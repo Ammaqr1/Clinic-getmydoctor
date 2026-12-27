@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Clock, ExternalLink, Flag, Info, MapPin, Phone, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, BellRing, CheckCircle2, Clock, ExternalLink, Flag, Info, MapPin, Phone, ShieldCheck, Users } from 'lucide-react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
 import { supabase } from '../lib/supabase';
 import { camelize } from '../lib/mappers';
@@ -11,6 +11,11 @@ import { PatientPicker } from '../components/PatientPicker';
 import { ClinicReviewsSection } from '../components/ClinicReviewsSection';
 import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
 import { ClaimClinicDialog, ReportClinicDialog } from '../components/ClinicClaimReportDialogs';
+import {
+  hasSubmittedBookingInterest,
+  isMissingInterestTableError,
+  markBookingInterestSubmitted,
+} from '../components/BookingInterestDialog';
 import { Button } from '../components/ui/button';
 import {
   GoogleRatingRevealButton,
@@ -104,6 +109,10 @@ export function ClinicDetailPage() {
   } = useAuth();
   const [claimOpen, setClaimOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [interestBusy, setInterestBusy] = useState(false);
+  const [interestCount, setInterestCount] = useState<number>(0);
+  const [interestSubmitted, setInterestSubmitted] = useState(false);
+  const [interestCheckDone, setInterestCheckDone] = useState(false);
   const [claimSubmitted, setClaimSubmitted] = useState(false);
   const [claimCheckDone, setClaimCheckDone] = useState(false);
 
@@ -251,6 +260,129 @@ export function ClinicDetailPage() {
     fetchMyBookings(clinic.id, user.uid).then(setMyAppts).catch((e) => console.error(e));
   }, [clinic?.id, user?.uid]);
 
+  // Load aggregate online-booking interest count & whether the current user already submitted.
+  useEffect(() => {
+    let active = true;
+    if (!clinic || clinic.isClaimed !== false) {
+      setInterestCount(0);
+      setInterestSubmitted(false);
+      setInterestCheckDone(Boolean(clinic));
+      return;
+    }
+    setInterestSubmitted(hasSubmittedBookingInterest(clinic.id));
+    setInterestCheckDone(false);
+
+    const countPromise = supabase.rpc('get_clinic_booking_interest_counts', {
+      p_clinic_ids: [clinic.id],
+    });
+    const minePromise = user
+      ? supabase
+          .from('clinic_booking_interest')
+          .select('id')
+          .eq('clinic_id', clinic.id)
+          .eq('user_id', user.uid)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null });
+
+    Promise.all([countPromise, minePromise]).then(([countRes, mineRes]) => {
+      if (!active) return;
+      if (!countRes.error && Array.isArray(countRes.data)) {
+        const row = countRes.data.find(
+          (r: { clinic_id: string; interest_count: number }) => r.clinic_id === clinic.id
+        );
+        setInterestCount(row ? Number(row.interest_count) || 0 : 0);
+      }
+      if (!mineRes.error && mineRes.data) {
+        markBookingInterestSubmitted(clinic.id);
+        setInterestSubmitted(true);
+      }
+      setInterestCheckDone(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [clinic?.id, clinic?.isClaimed, user?.uid]);
+
+  const recordBookingInterest = useCallback(async () => {
+    if (!clinic || !user || clinic.isClaimed !== false) return;
+    setInterestBusy(true);
+    try {
+      const { error } = await supabase.from('clinic_booking_interest').insert({
+        id: makeId('int'),
+        clinic_id: clinic.id,
+        user_id: user.uid,
+        patient_name: (profile?.fullName || user.displayName || '').trim(),
+        patient_contact: (profile?.phone || user.email || '').trim(),
+        preferred_note: '',
+        source: 'detail_page',
+      });
+      if (error) {
+        if (error.code === '23505') {
+          markBookingInterestSubmitted(clinic.id);
+          setInterestSubmitted(true);
+          toast.info(`You've already recorded interest in ${clinic.name}.`);
+          return;
+        }
+        if (isMissingInterestTableError(error)) {
+          throw new Error(
+            'Booking interest tracking is not enabled yet. Please run migration 0009_clinic_booking_interest.sql in Supabase.'
+          );
+        }
+        throw new Error(error.message);
+      }
+      markBookingInterestSubmitted(clinic.id);
+      setInterestSubmitted(true);
+      setInterestCount((c) => c + 1);
+      toast.success(`Thanks! Your interest in booking online at ${clinic.name} has been saved.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to save your interest right now.');
+    } finally {
+      setInterestBusy(false);
+    }
+  }, [clinic, user, profile?.fullName, profile?.phone]);
+
+  // Auto-save interest right after returning from Google sign-in (?interest=1).
+  useEffect(() => {
+    if (searchParams.get('interest') !== '1') return;
+    if (!authReady || loadingData || !clinic || !user || !interestCheckDone) return;
+
+    const next = new URLSearchParams(searchParams);
+    next.delete('interest');
+    setSearchParams(next, { replace: true });
+
+    if (clinic.isClaimed === false && !interestSubmitted) {
+      void recordBookingInterest();
+    }
+  }, [
+    searchParams,
+    setSearchParams,
+    authReady,
+    loadingData,
+    clinic,
+    user,
+    interestCheckDone,
+    interestSubmitted,
+    recordBookingInterest,
+  ]);
+
+  const handleInterestClick = async () => {
+    if (!clinic || interestSubmitted || interestBusy) return;
+    if (!user) {
+      setInterestBusy(true);
+      try {
+        await signInWithGoogle({
+          portalMode: 'patient',
+          redirectTo: `${window.location.pathname}?interest=1`,
+        });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Unable to start Google sign-in.');
+        setInterestBusy(false);
+      }
+      return;
+    }
+    await recordBookingInterest();
+  };
+
   // Check if the signed-in user already has a pending claim for this clinic.
   useEffect(() => {
     let active = true;
@@ -391,6 +523,10 @@ export function ClinicDetailPage() {
 
   const handleConfirmBooking = async () => {
     setBookingError('');
+    if (clinic?.isClaimed === false) {
+      setBookingError('Online booking is not active for this unclaimed clinic yet.');
+      return;
+    }
     if (!user) {
       await signInWithGoogle({ portalMode: 'patient' });
       return;
@@ -802,16 +938,106 @@ export function ClinicDetailPage() {
           )}
         </div>
 
-        {/* Right: Booking Panel */}
+        {/* Right: Booking Panel (or Interest Card when clinic is unclaimed) */}
         <div className="lg:col-span-5 bg-card border border-border rounded-2xl p-6 space-y-5 shadow-lift sticky top-24">
-          <div>
-            <h2 className="font-display text-lg font-bold text-foreground">Book Appointment</h2>
-            {selectedDoctor && (
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {selectedDoctor.doctorName} · Consultation {formatINR(selectedDoctor.fee)}
-              </p>
-            )}
-          </div>
+          {clinic.isClaimed === false ? (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-warning">
+                  <BellRing className="w-3.5 h-3.5" />
+                  Online Booking Unavailable
+                </span>
+                <h2 className="font-display text-lg font-bold text-foreground">
+                  Want to book online at this clinic?
+                </h2>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  This listing was added from public information and isn&apos;t connected for online
+                  appointments yet. Let us know you&apos;re interested so we can prioritize bringing
+                  online booking here—and notify you once it launches.
+                </p>
+              </div>
+
+              {interestCount > 0 && (
+                <div className="flex items-center gap-2 rounded-xl bg-secondary/70 border border-border px-3.5 py-2.5 text-xs text-foreground">
+                  <Users className="w-4 h-4 text-primary shrink-0" />
+                  <span>
+                    <strong className="font-mono tabular-nums">{interestCount}</strong>{' '}
+                    {interestCount === 1 ? 'person has' : 'people have'} requested online booking
+                    here
+                  </span>
+                </div>
+              )}
+
+              <Button
+                type="button"
+                className="w-full"
+                variant={interestSubmitted ? 'secondary' : 'default'}
+                disabled={interestSubmitted || interestBusy}
+                onClick={() => void handleInterestClick()}
+              >
+                {interestSubmitted ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-success" />
+                    Interest Recorded
+                  </>
+                ) : interestBusy ? (
+                  'Saving...'
+                ) : (
+                  <>
+                    <BellRing className="w-4 h-4" />
+                    {user
+                      ? "I'm Interested in Booking Online"
+                      : 'Sign In to Request Online Booking'}
+                  </>
+                )}
+              </Button>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-border">
+                {clinic.phone && (
+                  <a
+                    href={`tel:${clinic.phone.replace(/[^\d+]/g, '')}`}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 text-xs font-semibold text-foreground bg-background border border-border rounded-xl hover:bg-muted transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-primary" />
+                    Call Clinic
+                  </a>
+                )}
+                <a
+                  href={buildGoogleMapsDirectionsUrl(clinic)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 text-xs font-semibold text-foreground bg-background border border-border rounded-xl hover:bg-muted transition-colors"
+                >
+                  Directions
+                  <ExternalLink className="w-3.5 h-3.5 text-primary" />
+                </a>
+              </div>
+
+              {clinic.ownerId !== user?.uid &&
+                !memberships.some((m) => m.orgId === clinic.orgId && m.isActive) && (
+                  <p className="text-[11px] text-muted-foreground pt-1">
+                    Manage this clinic?{' '}
+                    <button
+                      type="button"
+                      onClick={() => setClaimOpen(true)}
+                      className="font-semibold text-primary hover:underline cursor-pointer"
+                    >
+                      Claim this page
+                    </button>{' '}
+                    to turn on online booking.
+                  </p>
+                )}
+            </div>
+          ) : (
+            <>
+              <div>
+                <h2 className="font-display text-lg font-bold text-foreground">Book Appointment</h2>
+                {selectedDoctor && (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {selectedDoctor.doctorName} · Consultation {formatINR(selectedDoctor.fee)}
+                  </p>
+                )}
+              </div>
 
           {confirmedResult ? (
             <div className="bg-ink text-ink-foreground rounded-2xl p-5 space-y-4">
@@ -1135,6 +1361,8 @@ export function ClinicDetailPage() {
                   </button>
                 </div>
               )}
+            </>
+          )}
             </>
           )}
         </div>

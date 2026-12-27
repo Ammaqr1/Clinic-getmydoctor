@@ -295,7 +295,13 @@ export function LandingPage() {
                           <MapPin className="w-3.5 h-3.5 shrink-0" />
                           {clinic.address}
                         </span>
-                        <span className="text-primary font-semibold shrink-0 ml-2">Book →</span>
+                        <span
+                          className={`font-semibold shrink-0 ml-2 ${
+                            clinic.isClaimed === false ? 'text-warning' : 'text-primary'
+                          }`}
+                        >
+                          {clinic.isClaimed === false ? 'Request →' : 'Book →'}
+                        </span>
                       </div>
                     </div>
                   </Link>

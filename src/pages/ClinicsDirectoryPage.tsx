@@ -734,9 +734,11 @@ export function ClinicsDirectoryPage() {
                         </a>
                         <Link
                           to={`/c/${clinic.slug}`}
-                          className="font-semibold text-primary hover:underline underline-offset-4"
+                          className={`font-semibold hover:underline underline-offset-4 ${
+                            clinic.isClaimed === false ? 'text-warning' : 'text-primary'
+                          }`}
                         >
-                          Book visit →
+                          {clinic.isClaimed === false ? 'Request booking →' : 'Book visit →'}
                         </Link>
                       </div>
                     </div>
