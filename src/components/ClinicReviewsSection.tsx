@@ -14,7 +14,8 @@ import { formatDateTimeIST, makeId } from '../lib/bookingEngine';
 import { buildGoogleMapsDirectionsUrl, hasGoogleMapsKey } from '../lib/mapsUtils';
 import { useAuth } from '../context/AuthContext';
 import {
-  GooglePlaceRatingsBatchFetcher,
+  GoogleRatingRevealButton,
+  useGooglePlaceState,
   type GooglePlaceRatingState,
 } from './GoogleRatingFetcher';
 import { Button } from './ui/button';
@@ -63,9 +64,11 @@ function isMissingTableError(err: unknown): boolean {
 function GoogleRatingCard({
   clinic,
   state,
+  onRequestLoad,
 }: {
   clinic: Clinic;
   state: GooglePlaceRatingState;
+  onRequestLoad?: () => void;
 }) {
   const mapsLink = state.googleMapsUri || buildGoogleMapsDirectionsUrl(clinic);
 
@@ -104,12 +107,59 @@ function GoogleRatingCard({
     return (
       <Card className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <p className="text-xs text-muted-foreground">{state.errorMsg}</p>
-        <Button asChild variant="outline" size="sm" className="shrink-0">
-          <a href={mapsLink} target="_blank" rel="noopener noreferrer">
-            Open Google Maps
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onRequestLoad && (
+            <Button type="button" variant="outline" size="sm" onClick={onRequestLoad}>
+              Retry
+            </Button>
+          )}
+          <Button asChild variant="outline" size="sm">
+            <a href={mapsLink} target="_blank" rel="noopener noreferrer">
+              Open Google Maps
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  if (!state.loaded) {
+    return (
+      <Card className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="text-3xl font-display font-bold font-mono text-foreground blur-[4px] opacity-60 select-none"
+            >
+              4.6
+            </span>
+            <div aria-hidden="true" className="blur-[3px] opacity-60 select-none space-y-0.5">
+              <StarRow rating={5} size="sm" />
+              <p className="text-xs text-muted-foreground">120+ reviews on Google Maps</p>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Click to load the live overall Google rating and review count for {clinic.name}.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <GoogleRatingRevealButton
+            placeId={clinic.placeId}
+            mapsFallbackUrl={mapsLink}
+            includePhotos
+            label="See Google rating"
+            onLoaded={() => onRequestLoad?.()}
+          />
+          <Button asChild variant="outline" size="sm">
+            <a href={mapsLink} target="_blank" rel="noopener noreferrer">
+              Open Google Maps
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </Button>
+        </div>
       </Card>
     );
   }
@@ -165,10 +215,12 @@ function GoogleRatingCard({
 export function ClinicReviewsSection({
   clinic,
   externalGoogleState,
+  onRequestGoogleLoad,
   onStatsChange,
 }: {
   clinic: Clinic;
   externalGoogleState?: GooglePlaceRatingState;
+  onRequestGoogleLoad?: () => void;
   onStatsChange?: (stats: { avg: number; count: number }) => void;
 }) {
   const { user, profile, signInWithGoogle } = useAuth();
@@ -176,21 +228,18 @@ export function ClinicReviewsSection({
   const [loadingReviews, setLoadingReviews] = useState(true);
   const [tableMissing, setTableMissing] = useState(false);
 
-  const [internalGoogleState, setInternalGoogleState] = useState<GooglePlaceRatingState>({
-    loading: false,
-    errorMsg: '',
-  });
-  const handleInternalGoogleResult = useCallback(
-    (_placeId: string, next: GooglePlaceRatingState) => {
-      setInternalGoogleState(next);
-    },
-    []
+  const [internalGoogleState, triggerInternalGoogle] = useGooglePlaceState(
+    !externalGoogleState ? clinic.placeId : undefined
   );
-  const googleState = externalGoogleState ?? internalGoogleState;
-  const selfPlaceIds = useMemo(
-    () => (!externalGoogleState && clinic.placeId ? [clinic.placeId] : []),
-    [externalGoogleState, clinic.placeId]
-  );
+  const googleState: GooglePlaceRatingState = externalGoogleState ??
+    internalGoogleState ?? { loading: false, errorMsg: '' };
+  const handleRequestGoogle = useCallback(() => {
+    if (onRequestGoogleLoad) {
+      onRequestGoogleLoad();
+    } else {
+      void triggerInternalGoogle({ includePhotos: true, force: Boolean(googleState.errorMsg) });
+    }
+  }, [onRequestGoogleLoad, triggerInternalGoogle, googleState.errorMsg]);
 
   const [formOpen, setFormOpen] = useState(false);
   const [draftRating, setDraftRating] = useState(5);
@@ -346,12 +395,6 @@ export function ClinicReviewsSection({
 
   return (
     <section id="reviews" className="space-y-5 pt-4 border-t border-border scroll-mt-24">
-      {selfPlaceIds.length > 0 && (
-        <GooglePlaceRatingsBatchFetcher
-          placeIds={selfPlaceIds}
-          onResult={handleInternalGoogleResult}
-        />
-      )}
 
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -610,7 +653,11 @@ export function ClinicReviewsSection({
 
         <TabsContent value="google">
           {mapsAvailable ? (
-            <GoogleRatingCard clinic={clinic} state={googleState} />
+            <GoogleRatingCard
+              clinic={clinic}
+              state={googleState}
+              onRequestLoad={handleRequestGoogle}
+            />
           ) : (
             <Card className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <p className="text-xs text-muted-foreground">

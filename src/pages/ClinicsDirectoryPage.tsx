@@ -18,6 +18,7 @@ import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { PatientWorkspaceLayout } from '../components/PatientWorkspaceLayout';
 import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
+import { PaginationControls } from '../components/PaginationControls';
 import { formatINR, todayISTDate } from '../lib/bookingEngine';
 import {
   buildGoogleMapsDirectionsUrl,
@@ -29,13 +30,15 @@ import {
 import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
 import { ClinicsMapView, type ClinicMapItem } from '../components/ClinicsMapView';
 import {
-  GooglePlaceRatingsBatchFetcher,
-  GoogleRatingInline,
+  getCachedGooglePlace,
+  GoogleRatingRevealButton,
   PlatformRatingInline,
   type GooglePlaceRatingState,
 } from '../components/GoogleRatingFetcher';
 import { fetchClinicReviewSummaries, type ClinicReviewSummary } from '../lib/reviewStats';
 import type { Clinic, DoctorClinic, Session } from '../types/clinicq';
+
+const DIRECTORY_PAGE_SIZE = 9;
 
 function AreaSearchBox({
   onSelectOrigin,
@@ -133,18 +136,11 @@ export function ClinicsDirectoryPage() {
   const [loading, setLoading] = useState(true);
   const [googleRatings, setGoogleRatings] = useState<Record<string, GooglePlaceRatingState>>({});
   const [platformRatings, setPlatformRatings] = useState<Record<string, ClinicReviewSummary>>({});
-  const handleGoogleRatingResult = useCallback(
+  const handleGoogleRatingLoaded = useCallback(
     (placeId: string, state: GooglePlaceRatingState) => {
       setGoogleRatings((prev) => ({ ...prev, [placeId]: state }));
     },
     []
-  );
-  const listedPlaceIds = useMemo(
-    () =>
-      Array.from(
-        new Set(clinics.map((c) => (c.placeId || '').trim()).filter(Boolean))
-      ),
-    [clinics]
   );
 
   const [searchText, setSearchText] = useState('');
@@ -163,6 +159,7 @@ export function ClinicsDirectoryPage() {
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoError, setGeoError] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [page, setPage] = useState(1);
 
   const mapsReady = hasGoogleMapsKey();
 
@@ -178,9 +175,10 @@ export function ClinicsDirectoryPage() {
             .select('*')
             .eq('is_published', true)
             .eq('verification_status', 'verified')
-            .limit(50),
-          supabase.from('doctor_clinics').select('*').eq('is_active', true).limit(100),
-          supabase.from('sessions').select('*').eq('date', today).eq('status', 'open').limit(100),
+            .order('created_at', { ascending: false })
+            .limit(1000),
+          supabase.from('doctor_clinics').select('*').eq('is_active', true).limit(1000),
+          supabase.from('sessions').select('*').eq('date', today).eq('status', 'open').limit(500),
         ]);
         if (clinicRes.error) throw clinicRes.error;
         if (docRes.error) throw docRes.error;
@@ -300,7 +298,9 @@ export function ClinicsDirectoryPage() {
       const minFee =
         clinicDocs.length > 0 ? Math.min(...clinicDocs.map((d) => d.fee)) : null;
 
-      const gState = c.placeId ? googleRatings[c.placeId] : undefined;
+      const gState = c.placeId
+        ? googleRatings[c.placeId] ?? getCachedGooglePlace(c.placeId)
+        : undefined;
       const pState = platformRatings[c.id];
       list.push({
         clinic: c,
@@ -341,6 +341,27 @@ export function ClinicsDirectoryPage() {
     platformRatings,
   ]);
 
+  // Reset back to page 1 whenever filters or sort origin change
+  useEffect(() => {
+    setPage(1);
+  }, [
+    searchText,
+    selectedCity,
+    selectedSpecialty,
+    selectedLanguage,
+    maxFee,
+    availableTodayOnly,
+    userOrigin,
+    radiusKm,
+  ]);
+
+  const paginatedClinicItems = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(clinicItems.length / DIRECTORY_PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * DIRECTORY_PAGE_SIZE;
+    return clinicItems.slice(start, start + DIRECTORY_PAGE_SIZE);
+  }, [clinicItems, page]);
+
   const resetAllFilters = () => {
     setSearchText('');
     setSelectedCity('All');
@@ -351,6 +372,7 @@ export function ClinicsDirectoryPage() {
     setUserOrigin(null);
     setRadiusKm(0);
     setGeoError('');
+    setPage(1);
   };
 
   const { user, portalMode } = useAuth();
@@ -620,111 +642,122 @@ export function ClinicsDirectoryPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {clinicItems.map(({ clinic, distanceKm: dist, minFee, doctorCount, hasToday, googleRating, platformRating }) => (
-            <div
-              key={clinic.id}
-              className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
-            >
-              <Link to={`/c/${clinic.slug}`} className="aspect-[4/3] bg-muted overflow-hidden block">
-                <ClinicPhotoCarousel
-                  imageKey={clinic.imageKey}
-                  alt={clinic.name}
-                  googlePhotos={clinic.placeId ? googleRatings[clinic.placeId]?.photos : undefined}
-                  compact
-                  imgClassName="group-hover:scale-[1.02] transition-transform duration-200"
-                />
-              </Link>
-              <div className="p-5 flex-1 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <p className="text-xs text-muted-foreground">
-                      {clinic.city}
-                      {clinic.area ? ` · ${clinic.area}` : ''}
-                      {hasToday ? ' · Open today' : ''}
-                      {clinic.isClaimed === false ? (
-                        <span className="text-warning font-medium"> · Unclaimed</span>
-                      ) : null}
-                    </p>
-                    {typeof dist === 'number' && (
-                      <span className="text-xs font-mono tabular-nums font-semibold text-primary shrink-0">
-                        {formatDistance(dist)}
-                      </span>
-                    )}
-                  </div>
-                  <Link to={`/c/${clinic.slug}`}>
-                    <h2 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
-                      {clinic.name}
-                    </h2>
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {paginatedClinicItems.map(({ clinic, distanceKm: dist, minFee, doctorCount, hasToday, platformRating }) => {
+              const cachedGoogle = clinic.placeId
+                ? googleRatings[clinic.placeId] ?? getCachedGooglePlace(clinic.placeId)
+                : undefined;
+              return (
+                <div
+                  key={clinic.id}
+                  className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
+                >
+                  <Link to={`/c/${clinic.slug}`} className="aspect-[4/3] bg-muted overflow-hidden block">
+                    <ClinicPhotoCarousel
+                      imageKey={clinic.imageKey}
+                      alt={clinic.name}
+                      googlePhotos={cachedGoogle?.photos}
+                      compact
+                      imgClassName="group-hover:scale-[1.02] transition-transform duration-200"
+                    />
                   </Link>
-                  {(platformRating?.count || typeof googleRating?.rating === 'number') && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                      {platformRating && platformRating.count > 0 && (
-                        <PlatformRatingInline
-                          avg={platformRating.avg}
-                          count={platformRating.count}
-                          showLabel
-                        />
+                  <div className="p-5 flex-1 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <p className="text-xs text-muted-foreground">
+                          {clinic.city}
+                          {clinic.area ? ` · ${clinic.area}` : ''}
+                          {hasToday ? ' · Open today' : ''}
+                          {clinic.isClaimed === false ? (
+                            <span className="text-warning font-medium"> · Unclaimed</span>
+                          ) : null}
+                        </p>
+                        {typeof dist === 'number' && (
+                          <span className="text-xs font-mono tabular-nums font-semibold text-primary shrink-0">
+                            {formatDistance(dist)}
+                          </span>
+                        )}
+                      </div>
+                      <Link to={`/c/${clinic.slug}`}>
+                        <h2 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
+                          {clinic.name}
+                        </h2>
+                      </Link>
+                      {((platformRating && platformRating.count > 0) || clinic.placeId) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                          {platformRating && platformRating.count > 0 && (
+                            <PlatformRatingInline
+                              avg={platformRating.avg}
+                              count={platformRating.count}
+                              showLabel
+                            />
+                          )}
+                          {clinic.placeId && (
+                            <GoogleRatingRevealButton
+                              placeId={clinic.placeId}
+                              mapsFallbackUrl={buildGoogleMapsDirectionsUrl(clinic)}
+                              compact
+                              onLoaded={(state) => handleGoogleRatingLoaded(clinic.placeId!, state)}
+                            />
+                          )}
+                        </div>
                       )}
-                      {typeof googleRating?.rating === 'number' && (
-                        <GoogleRatingInline
-                          rating={googleRating.rating}
-                          userRatingCount={googleRating.userRatingCount}
-                          showLabel
-                        />
-                      )}
+                      <p className="text-sm text-muted-foreground mt-1">
+                        {clinic.specialties.join(' · ')}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-2">
+                        {doctorCount} {doctorCount === 1 ? 'doctor' : 'doctors'} ·{' '}
+                        {clinic.languages.join(', ')}
+                      </p>
                     </div>
-                  )}
-                  <p className="text-sm text-muted-foreground mt-1">
-                    {clinic.specialties.join(' · ')}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-2">
-                    {doctorCount} {doctorCount === 1 ? 'doctor' : 'doctors'} ·{' '}
-                    {clinic.languages.join(', ')}
-                  </p>
-                </div>
 
-                <div className="mt-4 pt-3 border-t border-border space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-muted-foreground inline-flex items-center gap-1 truncate">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      {clinic.address}
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-primary shrink-0">
-                      {minFee !== null && minFee !== undefined ? `From ${formatINR(minFee)}` : 'View'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <a
-                      href={buildGoogleMapsDirectionsUrl(clinic)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary font-medium"
-                    >
-                      Directions
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                    <Link
-                      to={`/c/${clinic.slug}`}
-                      className="font-semibold text-primary hover:underline underline-offset-4"
-                    >
-                      Book visit →
-                    </Link>
+                    <div className="mt-4 pt-3 border-t border-border space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-muted-foreground inline-flex items-center gap-1 truncate">
+                          <MapPin className="w-3.5 h-3.5 shrink-0" />
+                          {clinic.address}
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-primary shrink-0">
+                          {minFee !== null && minFee !== undefined ? `From ${formatINR(minFee)}` : 'View'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <a
+                          href={buildGoogleMapsDirectionsUrl(clinic)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary font-medium"
+                        >
+                          Directions
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <Link
+                          to={`/c/${clinic.slug}`}
+                          className="font-semibold text-primary hover:underline underline-offset-4"
+                        >
+                          Book visit →
+                        </Link>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          ))}
+              );
+            })}
+          </div>
+
+          <PaginationControls
+            totalItems={clinicItems.length}
+            page={page}
+            pageSize={DIRECTORY_PAGE_SIZE}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
         </div>
       )}
     </div>
-  );
-
-  const ratingFetcher = (
-    <GooglePlaceRatingsBatchFetcher
-      placeIds={listedPlaceIds}
-      onResult={handleGoogleRatingResult}
-    />
   );
 
   if (showPatientSidebar) {
@@ -734,7 +767,6 @@ export function ClinicsDirectoryPage() {
         subtitle="Find nearby clinics on Google Maps or filter verified clinics by city, specialty, doctor, or fee."
         requireAuth={false}
       >
-        {ratingFetcher}
         {directoryBody}
       </PatientWorkspaceLayout>
     );
@@ -743,7 +775,6 @@ export function ClinicsDirectoryPage() {
   return (
     <>
       <Navbar />
-      {ratingFetcher}
       {directoryBody}
     </>
   );

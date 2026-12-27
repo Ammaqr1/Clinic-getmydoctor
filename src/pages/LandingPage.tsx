@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarCheck2, Clock, FileCheck2, MapPin } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -6,14 +6,18 @@ import { camelize } from '../lib/mappers';
 import { useAuth } from '../context/AuthContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
+import { PaginationControls } from '../components/PaginationControls';
 import {
-  GooglePlaceRatingsBatchFetcher,
-  GoogleRatingInline,
+  getCachedGooglePlace,
+  GoogleRatingRevealButton,
   PlatformRatingInline,
   type GooglePlaceRatingState,
 } from '../components/GoogleRatingFetcher';
+import { buildGoogleMapsDirectionsUrl } from '../lib/mapsUtils';
 import { fetchClinicReviewSummaries, type ClinicReviewSummary } from '../lib/reviewStats';
 import type { Clinic } from '../types/clinicq';
+
+const HOME_PAGE_SIZE = 6;
 
 export function LandingPage() {
   const { user, portalMode } = useAuth();
@@ -21,21 +25,9 @@ export function LandingPage() {
 
   const [liveClinics, setLiveClinics] = useState<Clinic[]>([]);
   const [loading, setLoading] = useState(true);
-  const [googleRatings, setGoogleRatings] = useState<Record<string, GooglePlaceRatingState>>({});
+  const [page, setPage] = useState(1);
+  const [googleTick, setGoogleTick] = useState(0);
   const [platformRatings, setPlatformRatings] = useState<Record<string, ClinicReviewSummary>>({});
-  const handleGoogleRatingResult = useCallback(
-    (placeId: string, state: GooglePlaceRatingState) => {
-      setGoogleRatings((prev) => ({ ...prev, [placeId]: state }));
-    },
-    []
-  );
-  const featuredPlaceIds = useMemo(
-    () =>
-      Array.from(
-        new Set(liveClinics.map((c) => (c.placeId || '').trim()).filter(Boolean))
-      ),
-    [liveClinics]
-  );
 
   useEffect(() => {
     let active = true;
@@ -46,7 +38,8 @@ export function LandingPage() {
           .select('*')
           .eq('is_published', true)
           .eq('verification_status', 'verified')
-          .limit(6);
+          .order('created_at', { ascending: false })
+          .limit(200);
         if (error) throw error;
         if (active) {
           const loaded = camelize<Clinic[]>(data ?? []);
@@ -67,12 +60,19 @@ export function LandingPage() {
     };
   }, []);
 
+  const paginatedClinics = useMemo(() => {
+    const start = (page - 1) * HOME_PAGE_SIZE;
+    return liveClinics.slice(start, start + HOME_PAGE_SIZE);
+  }, [liveClinics, page]);
+
+  // Keep photo carousel reactive when a user clicks to reveal a Google listing
+  const readGoogleState = (placeId?: string): GooglePlaceRatingState | undefined => {
+    void googleTick;
+    return getCachedGooglePlace(placeId);
+  };
+
   return (
     <div className="bg-background text-foreground">
-      <GooglePlaceRatingsBatchFetcher
-        placeIds={featuredPlaceIds}
-        onResult={handleGoogleRatingResult}
-      />
       {/* Hero Section */}
       <section className="bg-hero border-b border-border/70">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-14 lg:py-20">
@@ -235,70 +235,80 @@ export function LandingPage() {
             ))}
           </div>
         ) : liveClinics.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {liveClinics.map((clinic) => (
-              <Link
-                key={clinic.id}
-                to={`/c/${clinic.slug}`}
-                className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
-              >
-                <div className="aspect-[4/3] bg-muted overflow-hidden">
-                  <ClinicPhotoCarousel
-                    imageKey={clinic.imageKey}
-                    alt={clinic.name}
-                    googlePhotos={clinic.placeId ? googleRatings[clinic.placeId]?.photos : undefined}
-                    compact
-                    imgClassName="group-hover:scale-[1.02] transition-transform duration-200"
-                  />
-                </div>
-                <div className="p-5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <p className="text-xs text-muted-foreground mb-1">
-                      {clinic.city} · {clinic.area || 'Outpatient'} ·{' '}
-                      {clinic.isClaimed === false ? (
-                        <span className="text-warning font-medium">Unclaimed (public info)</span>
-                      ) : (
-                        'Verified'
-                      )}
-                    </p>
-                    <h3 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
-                      {clinic.name}
-                    </h3>
-                    {(platformRatings[clinic.id]?.count ||
-                      (clinic.placeId &&
-                        typeof googleRatings[clinic.placeId]?.rating === 'number')) && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        {platformRatings[clinic.id]?.count > 0 && (
-                          <PlatformRatingInline
-                            avg={platformRatings[clinic.id].avg}
-                            count={platformRatings[clinic.id].count}
-                            showLabel
-                          />
-                        )}
-                        {clinic.placeId &&
-                          typeof googleRatings[clinic.placeId]?.rating === 'number' && (
-                            <GoogleRatingInline
-                              rating={googleRatings[clinic.placeId].rating}
-                              userRatingCount={googleRatings[clinic.placeId].userRatingCount}
-                              showLabel
-                            />
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {paginatedClinics.map((clinic) => {
+                const gState = readGoogleState(clinic.placeId);
+                return (
+                  <Link
+                    key={clinic.id}
+                    to={`/c/${clinic.slug}`}
+                    className="group bg-card border border-border rounded-2xl overflow-hidden shadow-soft hover:border-primary/60 transition-all flex flex-col"
+                  >
+                    <div className="aspect-[4/3] bg-muted overflow-hidden">
+                      <ClinicPhotoCarousel
+                        imageKey={clinic.imageKey}
+                        alt={clinic.name}
+                        googlePhotos={gState?.photos}
+                        compact
+                        imgClassName="group-hover:scale-[1.02] transition-transform duration-200"
+                      />
+                    </div>
+                    <div className="p-5 flex-1 flex flex-col justify-between">
+                      <div>
+                        <p className="text-xs text-muted-foreground mb-1">
+                          {clinic.city} · {clinic.area || 'Outpatient'} ·{' '}
+                          {clinic.isClaimed === false ? (
+                            <span className="text-warning font-medium">Unclaimed (public info)</span>
+                          ) : (
+                            'Verified'
                           )}
+                        </p>
+                        <h3 className="font-display text-lg font-semibold text-foreground group-hover:text-primary transition-colors">
+                          {clinic.name}
+                        </h3>
+                        {(platformRatings[clinic.id]?.count > 0 || clinic.placeId) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                            {platformRatings[clinic.id]?.count > 0 && (
+                              <PlatformRatingInline
+                                avg={platformRatings[clinic.id].avg}
+                                count={platformRatings[clinic.id].count}
+                                showLabel
+                              />
+                            )}
+                            {clinic.placeId && (
+                              <GoogleRatingRevealButton
+                                placeId={clinic.placeId}
+                                mapsFallbackUrl={buildGoogleMapsDirectionsUrl(clinic)}
+                                compact
+                                onLoaded={() => setGoogleTick((t) => t + 1)}
+                              />
+                            )}
+                          </div>
+                        )}
+                        <p className="text-sm text-muted-foreground mt-1.5 line-clamp-2">
+                          {clinic.specialties.join(' · ')}
+                        </p>
                       </div>
-                    )}
-                    <p className="text-sm text-muted-foreground mt-1.5 line-clamp-2">
-                      {clinic.specialties.join(' · ')}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      {clinic.address}
-                    </span>
-                    <span className="text-primary font-semibold shrink-0 ml-2">Book →</span>
-                  </div>
-                </div>
-              </Link>
-            ))}
+                      <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin className="w-3.5 h-3.5 shrink-0" />
+                          {clinic.address}
+                        </span>
+                        <span className="text-primary font-semibold shrink-0 ml-2">Book →</span>
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+
+            <PaginationControls
+              totalItems={liveClinics.length}
+              page={page}
+              pageSize={HOME_PAGE_SIZE}
+              onPageChange={setPage}
+            />
           </div>
         ) : (
           <div className="space-y-6">

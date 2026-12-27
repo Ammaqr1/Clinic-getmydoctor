@@ -13,9 +13,9 @@ import { ClinicPhotoCarousel } from '../components/ClinicPhotoCarousel';
 import { ClaimClinicDialog, ReportClinicDialog } from '../components/ClinicClaimReportDialogs';
 import { Button } from '../components/ui/button';
 import {
-  GooglePlaceRatingsBatchFetcher,
-  GoogleRatingInline,
+  GoogleRatingRevealButton,
   PlatformRatingInline,
+  useGooglePlaceState,
   type GooglePlaceRatingState,
 } from '../components/GoogleRatingFetcher';
 import {
@@ -111,20 +111,14 @@ export function ClinicDetailPage() {
   const [doctors, setDoctors] = useState<DoctorClinic[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
-  const [googleRatingState, setGoogleRatingState] = useState<GooglePlaceRatingState>({
+  const [liveGoogleState, triggerGoogleLoad] = useGooglePlaceState(clinic?.placeId);
+  const googleRatingState: GooglePlaceRatingState = liveGoogleState ?? {
     loading: false,
     errorMsg: '',
-  });
-  const handleGoogleRatingResult = useCallback(
-    (_placeId: string, next: GooglePlaceRatingState) => {
-      setGoogleRatingState(next);
-    },
-    []
-  );
-  const clinicPlaceIds = useMemo(
-    () => (clinic?.placeId ? [clinic.placeId] : []),
-    [clinic?.placeId]
-  );
+  };
+  const handleRequestGoogleLoad = useCallback(() => {
+    void triggerGoogleLoad({ includePhotos: true, force: Boolean(liveGoogleState?.errorMsg) });
+  }, [triggerGoogleLoad, liveGoogleState?.errorMsg]);
   const [platformRating, setPlatformRating] = useState<{ avg: number; count: number }>({
     avg: 0,
     count: 0,
@@ -527,11 +521,6 @@ export function ClinicDetailPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-10">
-      <GooglePlaceRatingsBatchFetcher
-        placeIds={clinicPlaceIds}
-        onResult={handleGoogleRatingResult}
-      />
-
       <button
         type="button"
         onClick={handleBack}
@@ -548,6 +537,8 @@ export function ClinicDetailPage() {
             imageKey={clinic.imageKey}
             alt={clinic.name}
             googlePhotos={googleRatingState.photos}
+            onLoadGooglePhotos={clinic.placeId && hasGoogleMapsKey() ? handleRequestGoogleLoad : undefined}
+            loadingGooglePhotos={googleRatingState.loading}
           />
         </div>
         <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between">
@@ -562,7 +553,7 @@ export function ClinicDetailPage() {
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
               {clinic.name}
             </h1>
-            {(platformRating.count > 0 || typeof googleRatingState.rating === 'number') && (
+            {(platformRating.count > 0 || clinic.placeId) && (
               <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
                 {platformRating.count > 0 && (
                   <a
@@ -577,21 +568,12 @@ export function ClinicDetailPage() {
                     />
                   </a>
                 )}
-                {typeof googleRatingState.rating === 'number' && (
-                  <a
-                    href={googleRatingState.googleMapsUri || buildGoogleMapsDirectionsUrl(clinic)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
-                  >
-                    <GoogleRatingInline
-                      rating={googleRatingState.rating}
-                      userRatingCount={googleRatingState.userRatingCount}
-                      showLabel
-                      className="text-sm"
-                    />
-                    <ExternalLink className="w-3 h-3 text-muted-foreground" />
-                  </a>
+                {clinic.placeId && (
+                  <GoogleRatingRevealButton
+                    placeId={clinic.placeId}
+                    mapsFallbackUrl={buildGoogleMapsDirectionsUrl(clinic)}
+                    includePhotos
+                  />
                 )}
               </div>
             )}
@@ -1162,6 +1144,7 @@ export function ClinicDetailPage() {
       <ClinicReviewsSection
         clinic={clinic}
         externalGoogleState={googleRatingState}
+        onRequestGoogleLoad={handleRequestGoogleLoad}
         onStatsChange={handlePlatformStatsChange}
       />
     </div>

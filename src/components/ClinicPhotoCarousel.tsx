@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Image as ImageIcon, Loader2 } from 'lucide-react';
 import {
   CLINIC_IMAGES,
   getClinicImage,
@@ -22,6 +22,8 @@ export function ClinicPhotoCarousel({
   className = '',
   imgClassName = '',
   compact = false,
+  onLoadGooglePhotos,
+  loadingGooglePhotos = false,
 }: {
   imageKey?: string;
   alt: string;
@@ -29,6 +31,8 @@ export function ClinicPhotoCarousel({
   className?: string;
   imgClassName?: string;
   compact?: boolean;
+  onLoadGooglePhotos?: () => void;
+  loadingGooglePhotos?: boolean;
 }) {
   const slides: SlideItem[] = useMemo(() => {
     const useGoogle =
@@ -133,6 +137,28 @@ export function ClinicPhotoCarousel({
         >
           Google · {current.authorName}
         </span>
+      )}
+
+      {!current?.isGoogle && isGoogleImageKey(imageKey) && onLoadGooglePhotos && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onLoadGooglePhotos();
+          }}
+          disabled={loadingGooglePhotos}
+          className={`absolute ${
+            compact ? 'bottom-2 right-2 px-2 py-1 text-[10px]' : 'bottom-3 right-3 px-2.5 py-1.5 text-xs'
+          } inline-flex items-center gap-1.5 rounded-lg bg-black/65 hover:bg-black/80 text-white font-medium backdrop-blur-[3px] border border-white/15 cursor-pointer disabled:cursor-wait transition-colors z-10`}
+        >
+          {loadingGooglePhotos ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <ImageIcon className="w-3 h-3" />
+          )}
+          {loadingGooglePhotos ? 'Loading…' : 'Load Google photos'}
+        </button>
       )}
     </div>
   );
