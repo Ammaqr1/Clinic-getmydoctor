@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   Crosshair,
   ExternalLink,
@@ -145,6 +145,7 @@ export function ClinicsDirectoryPage() {
 
   const [searchText, setSearchText] = useState('');
   const [selectedCity, setSelectedCity] = useState('All');
+  const { city: cityParam } = useParams<{ city?: string }>();
   const [selectedSpecialty, setSelectedSpecialty] = useState('All');
   const [selectedLanguage, setSelectedLanguage] = useState('All');
   const [maxFee, setMaxFee] = useState<number>(5000);
@@ -202,6 +203,14 @@ export function ClinicsDirectoryPage() {
       active = false;
     };
   }, []);
+
+  // /clinics/in/:city (crawlable city pages) pre-selects that city once clinics load.
+  useEffect(() => {
+    if (!cityParam || clinics.length === 0) return;
+    const slugOf = (c: string) => c.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const match = clinics.find((c) => slugOf(c.city) === cityParam.toLowerCase());
+    if (match) setSelectedCity(match.city);
+  }, [cityParam, clinics]);
 
   const handleFindNearby = () => {
     setGeoError('');

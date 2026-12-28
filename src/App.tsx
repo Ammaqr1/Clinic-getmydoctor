@@ -71,7 +71,7 @@ function AppShell() {
   const { pathname } = useLocation();
   // (/clinics, the directory, draws its own navbar because it has a signed-out and a sidebar variant)
   const navInsideLayout =
-    pathname === '/' || pathname === '/clinics' || pathname === '/clinic' || pathname.startsWith('/clinic/') || pathname.startsWith('/app');
+    pathname === '/' || pathname === '/clinics' || pathname.startsWith('/clinics/in/') || pathname === '/clinic' || pathname.startsWith('/clinic/') || pathname.startsWith('/app');
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
@@ -81,6 +81,7 @@ function AppShell() {
           <Route path="/" element={<HomeRoute />} />
           <Route path="/home" element={<LandingPage />} />
           <Route path="/clinics" element={<ClinicsDirectoryPage />} />
+          <Route path="/clinics/in/:city" element={<ClinicsDirectoryPage />} />
           <Route path="/c/:slug" element={<ClinicDetailPage />} />
           <Route path="/auth" element={<SignInPage />} />
           <Route path="/signin" element={<SignInPage />} />

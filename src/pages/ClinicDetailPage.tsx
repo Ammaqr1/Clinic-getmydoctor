@@ -117,6 +117,12 @@ export function ClinicDetailPage() {
   const [claimCheckDone, setClaimCheckDone] = useState(false);
 
   const [clinic, setClinic] = useState<Clinic | null>(null);
+
+  useEffect(() => {
+    if (!clinic) return;
+    const where = [clinic.area, clinic.city].filter(Boolean).join(', ');
+    document.title = `${clinic.name}, ${where} – Book Appointment | GetMyDoctor`;
+  }, [clinic]);
   const [doctors, setDoctors] = useState<DoctorClinic[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
